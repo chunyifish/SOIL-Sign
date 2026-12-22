@@ -1,0 +1,839 @@
+"use client";
+import { useEffect, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  ScanLine,
+  BookOpen,
+  Plus,
+  Users,
+  History,
+  Download,
+  Settings2,
+  Check,
+  Maximize,
+  FileSpreadsheet,
+  Database,
+  Leaf,
+} from "lucide-react";
+type Pair = [string, string];
+type Course = { id: string; name: string; roster: string };
+type Round = {
+  id: string;
+  course: string;
+  start: number;
+  end: number;
+  roster: string;
+};
+type Mark = {
+  sid: string;
+  num: string;
+  time: number;
+  status: string;
+  note: string;
+};
+type Data = { courses: Course[]; rounds: Round[]; marks: Mark[]; now: number };
+const date = (t: number) =>
+  new Date(t).toLocaleString("zh-TW", {
+    timeZone: "Asia/Taipei",
+    hour12: false,
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const present = (m?: Mark) =>
+  !!m && ["出席", "遲到", "補登"].includes(m.status);
+async function api(op: string, p = {}) {
+  const r = await fetch("/api", {
+    method: "POST",
+    headers: { "x-soil": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ ...p, op }),
+  });
+  const a = (await r.json()) as any;
+  if (a.error) throw Error(a.error);
+  if (op !== "list" && (a.login || a.setup)) throw Error("請重新登入");
+  return a;
+}
+async function excel(name: string, rows: string[][]) {
+  const { default: write } = await import("write-excel-file/browser");
+  await write(rows, { columns: rows[0].map(() => ({ width: 23 })) }).toFile(
+    name + ".xlsx",
+  );
+}
+const logo = (
+  <strong className="logo">
+    <i>
+      <ScanLine size={26} />
+    </i>
+    SOIL Sign
+  </strong>
+);
+export default function Home() {
+  const [mode, set] = useState("load"),
+    [err, error] = useState(""),
+    [busy, lock] = useState(false);
+  const [d, data] = useState<Data>({
+      courses: [],
+      rounds: [],
+      marks: [],
+      now: 0,
+    }),
+    [cid, course] = useState(""),
+    [sid, round] = useState("");
+  const [name, title] = useState(""),
+    [raw, roster] = useState(""),
+    [mins, duration] = useState(5),
+    [live, update] = useState<any>(),
+    [clock, time] = useState(0),
+    [student, scan] = useState<any>(),
+    [receipt, received] = useState<any>();
+  const [edit, select] = useState(""),
+    [status, change] = useState("補登"),
+    [note, reason] = useState("");
+  const c = d.courses.find((x) => x.id === cid),
+    sessions = d.rounds.filter((x) => x.course === cid),
+    s = sessions.find((x) => x.id === sid);
+  const rows: Pair[] = raw
+    .split(/\r?\n/)
+    .filter((x) => x.trim())
+    .map(
+      (x) =>
+        x
+          .trim()
+          .split(/[\t,， ]+/)
+          .map((v) => v.trim()) as Pair,
+    )
+    .filter((r) => r[0] !== "學號");
+  const valid =
+    rows.every((x) => x.length === 2 && x.every(Boolean)) &&
+    new Set(rows.map((x) => x[0])).size === rows.length &&
+    rows.length <= 500;
+  const go = (m: string) => {
+    error("");
+    select("");
+    set(m);
+  };
+  async function run(f: () => Promise<void>) {
+    lock(true);
+    error("");
+    try {
+      await f();
+    } catch (e: any) {
+      error(e.message || "操作失敗");
+    } finally {
+      lock(false);
+    }
+  }
+  const load = (a: any, m = "home") => {
+    if (a.login || a.setup) return go(a.login ? "login" : "setup");
+    data(a);
+    go(m);
+  };
+  useEffect(() => {
+    const p = new URLSearchParams(location.search);
+    run(async () => {
+      if (p.has("scan")) {
+        const v = {
+          id: p.get("scan"),
+          tick: Number(p.get("t")),
+          token: p.get("k"),
+        };
+        go("scan");
+        scan({ ...v, ...(await api("scan", v)) });
+      } else {
+        const a = await api("list");
+        const id = p.get("display");
+        if (id && a.rounds) {
+          const r = a.rounds.find((x: Round) => x.id === id);
+          if (r) {
+            course(r.course);
+            round(r.id);
+            load(a, "display");
+            return;
+          }
+        }
+        load(a);
+      }
+    });
+  }, []);
+  useEffect(() => {
+    if (!["live", "display"].includes(mode)) return;
+    let stop = false,
+      wait = false;
+    const poll = async () => {
+      if (wait) return;
+      wait = true;
+      try {
+        const a = await api("live", { id: sid });
+        if (!stop) {
+          update({ ...a, at: Date.now() });
+          time(Date.now());
+          error("");
+        }
+      } catch {
+        if (!stop) error("連線中斷，正在重試…");
+      } finally {
+        wait = false;
+      }
+    };
+    poll();
+    const t = setInterval(poll, 3000),
+      u = setInterval(() => time(Date.now()), 500);
+    return () => {
+      stop = true;
+      clearInterval(t);
+      clearInterval(u);
+    };
+  }, [mode, sid]);
+  const msg = err && <p role="alert">{err}</p>;
+  const back = () => run(async () => load(await api("list")));
+  if (["load", "setup", "login", "scan"].includes(mode))
+    return (
+      <div className="welcome">
+        <section>
+          {logo}
+          {mode === "load" &&
+            (err ? (
+              <button onClick={() => location.reload()}>重新整理</button>
+            ) : (
+              <p>載入中…</p>
+            ))}
+          {mode === "login" && (
+            <>
+              <h1>教師工作區</h1>
+              <p>請使用已綁定的 ChatGPT 帳號。學生請掃描課堂上的 QR Code。</p>
+              <a
+                className="primary"
+                target="_top"
+                href="/signin-with-chatgpt?return_to=/"
+              >
+                教師登入
+              </a>
+            </>
+          )}
+          {mode === "setup" && (
+            <>
+              <small>教師個人版</small>
+              <h1>啟用課堂點名</h1>
+              <p>
+                輸入本機保存的首次啟用碼，將目前的 ChatGPT
+                帳號綁定為唯一教師。日後登入會用此帳號識別您的管理權限。
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const code = new FormData(e.currentTarget).get("code");
+                  run(async () => load(await api("activate", { code })));
+                }}
+              >
+                <label>
+                  教師啟用碼
+                  <input
+                    required
+                    name="code"
+                    type="password"
+                    placeholder="貼上 24 碼啟用碼"
+                  />
+                </label>
+                <button disabled={busy} className="primary">
+                  綁定並開始使用
+                </button>
+              </form>
+            </>
+          )}
+          {mode === "scan" && (
+            <>
+              <h1>{student?.name || "課堂報到"}</h1>
+              {receipt ? (
+                <>
+                  <h2>已記錄 · {receipt.status}</h2>
+                  <p>{date(receipt.time)}（臺北時間）</p>
+                </>
+              ) : (
+                student && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const p = Object.fromEntries(
+                        new FormData(e.currentTarget),
+                      );
+                      run(async () =>
+                        received(await api("join", { ...student, ...p })),
+                      );
+                    }}
+                  >
+                    <label>
+                      學號
+                      <input name="num" required autoCapitalize="off" />
+                    </label>
+                    <label>
+                      姓名
+                      <input name="name" required />
+                    </label>
+                    <p>
+                      供授課教師核對出席，系統會保存報到時間與狀態。請在掃碼後一分鐘內送出。
+                    </p>
+                    <button disabled={busy} className="primary">
+                      確認報到
+                    </button>
+                  </form>
+                )
+              )}
+            </>
+          )}
+          {msg}
+        </section>
+      </div>
+    );
+  const marks: Mark[] =
+    mode === "live" || mode === "display"
+      ? live?.marks || []
+      : d.marks.filter((m) => m.sid === sid);
+  const list: Pair[] = s ? JSON.parse(s.roster) : [];
+  const count = marks.filter(present).length;
+  const left = live
+    ? Math.max(0, Math.ceil((live.end - live.now - clock + live.at) / 1000))
+    : 0;
+  const qr = live && (
+    <div className="qr">
+      <h2>{c?.name}</h2>
+      {left && !err ? (
+        <QRCodeSVG
+          size={300}
+          marginSize={4}
+          value={
+            location.origin +
+            "/?scan=" +
+            sid +
+            "&t=" +
+            live.tick +
+            "&k=" +
+            live.token
+          }
+        />
+      ) : (
+        <h2>{err || "點名已結束"}</h2>
+      )}
+      <b>
+        {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+      </b>
+      <p>
+        已到 {count} / {list.length} 人 · 每 15 秒換碼
+      </p>
+    </div>
+  );
+  if (mode === "display")
+    return (
+      <div className="project">
+        {logo}
+        {qr || msg || "載入中…"}
+      </div>
+    );
+  function open(r: Round, m: string) {
+    course(r.course);
+    round(r.id);
+    update(null);
+    go(m);
+  }
+  function form(x?: Course) {
+    course(x?.id || "");
+    title(x?.name || "");
+    roster(
+      x
+        ? JSON.parse(x.roster)
+            .map((r: Pair) => r.join("\t"))
+            .join("\n")
+        : "",
+    );
+    go("form");
+  }
+  function report() {
+    const all = new Map<string, string>(JSON.parse(c!.roster));
+    const details = [["日期", "學號", "姓名", "狀態", "登記時間", "備註"]];
+    for (const r of sessions)
+      for (const [n, a] of JSON.parse(r.roster)) {
+        if (!all.has(n)) all.set(n, a);
+        const m = d.marks.find((x) => x.sid === r.id && x.num === n);
+        details.push([
+          date(r.start),
+          n,
+          a,
+          m?.status || "未報到",
+          m ? date(m.time) : "",
+          m?.note || "",
+        ]);
+      }
+    return {
+      details,
+      matrix: [
+        ["學號", "姓名", "出席率", ...sessions.map((r) => date(r.start))],
+        ...Array.from(all, ([n, a]) => {
+          const states = sessions.map((r) =>
+            JSON.parse(r.roster).some((x: Pair) => x[0] === n)
+              ? d.marks.find((m) => m.sid === r.id && m.num === n)?.status ||
+                "未報到"
+              : "—",
+          );
+          const total = states.filter((x) => x !== "—").length;
+          return [
+            n,
+            a,
+            total
+              ? Math.round(
+                  (100 *
+                    states.filter((x) => ["出席", "遲到", "補登"].includes(x))
+                      .length) /
+                    total,
+                ) + "%"
+              : "—",
+            ...states,
+          ];
+        }),
+      ],
+    };
+  }
+  return (
+    <>
+      <header>
+        <nav>
+          {logo}
+          <button onClick={back}>
+            <BookOpen />
+            我的課程
+          </button>
+          <button className="push" onClick={() => go("backup")}>
+            <Database />
+            資料備份
+          </button>
+          <span className="avatar">李</span>
+        </nav>
+      </header>
+      <main>
+        {mode !== "home" && (
+          <button className="link" onClick={back}>
+            返回我的課程
+          </button>
+        )}
+        {msg}
+        {mode === "home" && (
+          <>
+            <div className="line">
+              <div>
+                <small>李俊儀老師 · 教師個人版</small>
+                <h1>我的課程</h1>
+              </div>
+              <button className="primary" onClick={() => form()}>
+                <Plus />
+                新增課程
+              </button>
+            </div>
+            {!d.courses.length && (
+              <section className="empty">
+                <i>
+                  <Leaf />
+                </i>
+                <h2>建立第一門課程</h2>
+                <p>匯入 Excel 名單或直接貼上學號與姓名，每週沿用同一份名單。</p>
+                <button
+                  onClick={() =>
+                    run(() =>
+                      excel("名單範本", [
+                        ["學號", "姓名"],
+                        ["S001", "範例學生"],
+                      ]),
+                    )
+                  }
+                >
+                  <Download />
+                  下載名單範本
+                </button>
+              </section>
+            )}
+            <div className="grid">
+              {d.courses.map((x) => {
+                const rs = d.rounds.filter((r) => r.course === x.id),
+                  active = rs.find((r) => r.end > d.now),
+                  n = JSON.parse(x.roster).length;
+                return (
+                  <section key={x.id}>
+                    <div className="line">
+                      <i>
+                        <BookOpen />
+                      </i>
+                      <button onClick={() => form(x)}>
+                        <Settings2 />
+                        管理名單
+                      </button>
+                    </div>
+                    <h2>{x.name}</h2>
+                    <p>
+                      <Users /> {n} 位學生　·　{rs.length} 次點名
+                    </p>
+                    <div className="line">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          if (active) return open(active, "live");
+                          if (!n) return form(x);
+                          course(x.id);
+                          go("start");
+                        }}
+                      >
+                        <ScanLine />
+                        {active ? "查看點名" : n ? "開始點名" : "加入學生"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          course(x.id);
+                          go("history");
+                        }}
+                      >
+                        <History />
+                        歷史紀錄
+                      </button>
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </>
+        )}
+        {mode === "form" && (
+          <section>
+            <h1>{c ? "管理課程" : "新增課程"}</h1>
+            <label>
+              課程名稱
+              <input
+                value={name}
+                placeholder="例如 115-1 教學媒體與運用"
+                onChange={(e) => title(e.target.value)}
+              />
+            </label>
+            <label>
+              匯入 Excel（.xlsx）
+              <input
+                type="file"
+                accept=".xlsx"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f)
+                    run(async () => {
+                      const { readSheet } = await import(
+                        "read-excel-file/browser"
+                      );
+                      const a = await readSheet(f);
+                      if (
+                        !a.length ||
+                        String(a[0][0]).trim() !== "學號" ||
+                        String(a[0][1]).trim() !== "姓名"
+                      )
+                        throw Error("第一列請使用「學號」「姓名」兩個欄位");
+                      roster(
+                        a
+                          .slice(1)
+                          .map((r) => [r[0], r[1]].join("\t"))
+                          .join("\n"),
+                      );
+                    });
+                }}
+              />
+            </label>
+            <label>
+              名單預覽 · 每行一人，學號與姓名以空格或 Tab 分隔
+              <textarea
+                rows={8}
+                value={raw}
+                placeholder="S001 王小明"
+                onChange={(e) => roster(e.target.value)}
+              />
+            </label>
+            <p>
+              {valid
+                ? rows.length + " 位學生，儲存後僅影響未來場次。"
+                : "請檢查重複學號、缺漏欄位或超過 500 人。"}
+            </p>
+            <button
+              className="primary"
+              disabled={busy || !name.trim() || !valid}
+              onClick={() =>
+                run(async () =>
+                  load(await api("save", { id: cid, name, rows })),
+                )
+              }
+            >
+              儲存課程
+            </button>{" "}
+            <button
+              onClick={() =>
+                run(() =>
+                  excel("範本", [
+                    ["學號", "姓名"],
+                    ["S001", "範例學生"],
+                  ]),
+                )
+              }
+            >
+              下載範本
+            </button>
+          </section>
+        )}
+        {mode === "start" && (
+          <section>
+            <small>設定點名時間</small>
+            <h1>{c?.name}</h1>
+            <p>請先確認學生可免登入開啟網站。私人網站僅供教師測試。</p>
+            {[5, 15, 30, 60].map((n) => (
+              <button
+                key={n}
+                className={mins === n ? "primary" : ""}
+                onClick={() => duration(n)}
+              >
+                {n} 分
+              </button>
+            ))}
+            <label>
+              有效分鐘數
+              <input
+                type="number"
+                min="1"
+                max="120"
+                value={mins}
+                onChange={(e) => duration(+e.target.value)}
+              />
+            </label>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const a = await api("start", { id: cid, minutes: mins });
+                  round(a.sid);
+                  update(null);
+                  load(await api("list"), "live");
+                })
+              }
+            >
+              開始點名
+            </button>
+          </section>
+        )}
+
+        {mode === "history" && (
+          <section>
+            <small>歷史紀錄</small>
+            <h1>{c?.name}</h1>
+            {sessions.length ? (
+              <>
+                <button
+                  onClick={() =>
+                    run(() => excel(c!.name + "明細", report().details))
+                  }
+                >
+                  <FileSpreadsheet />
+                  匯出明細
+                </button>{" "}
+                <button
+                  onClick={() =>
+                    run(() => excel(c!.name + "出席率", report().matrix))
+                  }
+                >
+                  匯出學期表
+                </button>
+                <p>
+                  出席率含出席、補登及遲到。請假計入總次數，未在名單內的場次不列入。
+                </p>
+                {sessions.map((r) => (
+                  <div className="row" key={r.id}>
+                    {date(r.start)}　
+                    {d.marks.filter((m) => m.sid === r.id && present(m)).length}
+                    /{JSON.parse(r.roster).length} 人
+                    <button
+                      onClick={() => open(r, r.end > d.now ? "live" : "detail")}
+                    >
+                      {r.end > d.now ? "進行中" : "查看與補登"}
+                    </button>
+                  </div>
+                ))}
+              </>
+            ) : (
+              <p>尚無點名紀錄</p>
+            )}
+          </section>
+        )}
+        {mode === "live" && (
+          <section>
+            {qr}
+            <div className="line">
+              <a
+                className="primary"
+                target="_blank"
+                rel="noreferrer"
+                href={"/?display=" + sid}
+              >
+                <Maximize />
+                開啟投影
+              </a>
+              {left > 0 ? (
+                <>
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        await api("extend", { id: sid });
+                      })
+                    }
+                  >
+                    加 1 分鐘
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      confirm("確定結束點名？") &&
+                      run(async () =>
+                        load(await api("stop", { id: sid }), "detail"),
+                      )
+                    }
+                  >
+                    結束點名
+                  </button>
+                </>
+              ) : (
+                <button onClick={back}>回到課程</button>
+              )}
+            </div>
+          </section>
+        )}
+        {["live", "detail"].includes(mode) && s && (
+          <section>
+            <small>
+              {c?.name} · {date(s.start)}
+            </small>
+            <h2>
+              已到 {count} 人 · 其餘 {list.length - count} 人
+            </h2>
+            {mode === "detail" && (
+              <button onClick={() => go("history")}>歷史紀錄</button>
+            )}
+            {list.map(([num, a]) => {
+              const m = marks.find((x) => x.num === num);
+              return (
+                <div key={num} className="row">
+                  <div>
+                    {a}　{num}
+                    <p>
+                      {m
+                        ? m.status + " · " + date(m.time) + " " + m.note
+                        : "未報到"}
+                    </p>
+                  </div>
+                  {edit !== num ? (
+                    <button
+                      onClick={() => {
+                        select(num);
+                        change("補登");
+                        reason("");
+                      }}
+                    >
+                      登記 / 修正
+                    </button>
+                  ) : (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        run(async () => {
+                          const v = await api("mark", {
+                            id: sid,
+                            num,
+                            status,
+                            note,
+                          });
+                          if (mode === "live")
+                            update({
+                              ...live,
+                              marks: v.marks.filter((x: Mark) => x.sid === sid),
+                            });
+                          load(v, mode);
+                        });
+                      }}
+                    >
+                      <select
+                        aria-label="狀態"
+                        value={status}
+                        onChange={(e) => change(e.target.value)}
+                      >
+                        {["補登", "出席", "遲到", "請假", "缺席"].map((x) => (
+                          <option key={x}>{x}</option>
+                        ))}
+                      </select>
+                      <input
+                        required
+                        placeholder="修正原因"
+                        value={note}
+                        onChange={(e) => reason(e.target.value)}
+                      />
+                      <button disabled={busy}>
+                        <Check />
+                        確認
+                      </button>
+                      <button type="button" onClick={() => select("")}>
+                        取消
+                      </button>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        )}
+        {mode === "backup" && (
+          <section>
+            <h1>資料備份</h1>
+            <p>
+              包含所有課程、學生名單與歷次出席紀錄。檔案含個人資料，請妥善保管。
+            </p>
+            <button
+              className="primary"
+              onClick={() =>
+                run(async () => {
+                  const a = await api("list");
+                  const url = URL.createObjectURL(
+                    new Blob([JSON.stringify(a)], { type: "application/json" }),
+                  );
+                  const el = document.createElement("a");
+                  el.download = "SOIL-" + Date.now() + ".json";
+                  el.href = url;
+                  el.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 5000);
+                })
+              }
+            >
+              <Download />
+              下載完整備份
+            </button>
+            <label>
+              從 JSON 還原成新課程，保留現有資料
+              <input
+                type="file"
+                accept=".json"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (
+                    f &&
+                    confirm("還原成新的課程副本？進行中的點名將標為截止。")
+                  )
+                    run(async () =>
+                      load(
+                        await api("restore", {
+                          backup: JSON.parse(await f.text()),
+                        }),
+                      ),
+                    );
+                }}
+              />
+            </label>
+          </section>
+        )}
+      </main>
+    </>
+  );
+}
