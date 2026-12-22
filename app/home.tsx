@@ -18,6 +18,7 @@ import {
   FileSpreadsheet,
   Database,
   Leaf,
+  Trash2,
 } from "lucide-react";
 type Pair = [string, string];
 type Course = { id: string; name: string; roster: string };
@@ -27,6 +28,7 @@ type Round = {
   start: number;
   end: number;
   roster: string;
+  late_at?: number | null;
 };
 type Mark = {
   sid: string;
@@ -46,6 +48,21 @@ const date = (t: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+const hhmm = (t: number) =>
+  new Date(t).toLocaleTimeString("zh-TW", {
+    timeZone: "Asia/Taipei",
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const lateNote = (lateAt?: number | null) =>
+  lateAt != null
+    ? `上課 ${hhmm(lateAt - 60000)}（${hhmm(lateAt)} 起遲到）`
+    : "";
+const nextMinute = (value: string) => {
+  const [h, m] = value.split(":").map(Number);
+  return `${String((h + Math.floor((m + 1) / 60)) % 24).padStart(2, "0")}:${String((m + 1) % 60).padStart(2, "0")}`;
+};
 const present = (m?: Mark) =>
   !!m && ["出席", "遲到", "補登"].includes(m.status);
 async function api(op: string, p = {}) {
@@ -90,6 +107,7 @@ export default function Home() {
   const [name, title] = useState(""),
     [raw, roster] = useState(""),
     [mins, duration] = useState(5),
+    [lateTime, setLateTime] = useState(""),
     [live, update] = useState<any>(),
     [clock, time] = useState(0),
     [student, scan] = useState<any>(),
@@ -309,6 +327,12 @@ export default function Home() {
                       確認報到
                     </button>
                     <p className="hint">
+                      {student.late_at != null && (
+                        <>
+                          {lateNote(student.late_at)}
+                          <br />
+                        </>
+                      )}
                       請在掃碼後一分鐘內送出。
                       <br />
                       資料僅供授課教師核對出席。
@@ -356,6 +380,7 @@ export default function Home() {
         {mode === "display" && logo}
         <h2>{c?.name}</h2>
         {left > 0 && <p>掃碼報到</p>}
+        {live.late_at != null && <small>{lateNote(live.late_at)}</small>}
         <small>剩餘時間</small>
         <b>
           {String(Math.floor(left / 60)).padStart(2, "0")}:
@@ -524,6 +549,7 @@ export default function Home() {
                           if (active) return open(active, "live");
                           if (!n) return form(x);
                           course(x.id);
+                          setLateTime("");
                           go("start");
                         }}
                       >
@@ -696,6 +722,31 @@ export default function Home() {
                 </button>
               </div>
             </div>
+            {c && (
+              <div className="line delete-box">
+                <span>
+                  永久刪除此課程及其 {sessions.length} 次點名紀錄，刪除後無法復原。
+                </span>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `確定要永久刪除「${c.name}」嗎？\n將一併刪除 ${sessions.length} 次點名場次與所有出席紀錄，且無法復原。\n（建議先匯出學期表或下載資料備份。）`,
+                      )
+                    )
+                      run(async () =>
+                        load(await api("deleteCourse", { id: c.id })),
+                      );
+                  }}
+                >
+                  <Trash2 />
+                  刪除課程
+                </button>
+              </div>
+            )}
           </>
         )}
         {mode === "start" && (
@@ -722,12 +773,41 @@ export default function Home() {
                 onChange={(e) => duration(+e.target.value)}
               />
             </label>
+            <label>
+              上課開始時間（選填，臺北時間）
+              <input
+                type="time"
+                value={lateTime}
+                onChange={(e) => setLateTime(e.target.value)}
+              />
+            </label>
+            <p className="hint" style={{ marginTop: "-10px", paddingTop: 0, borderTop: 0 }}>
+              {lateTime ? (
+                <>
+                  將於 {nextMinute(lateTime)}:00 起自動記為遲到（遲到仍計入到課 100%）。{" "}
+                  <button
+                    type="button"
+                    className="link"
+                    style={{ minHeight: "auto", padding: 0 }}
+                    onClick={() => setLateTime("")}
+                  >
+                    清除
+                  </button>
+                </>
+              ) : (
+                "留空則不自動判斷遲到，截止前報到一律記為出席。"
+              )}
+            </p>
             <button
               className="primary"
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  const a = await api("start", { id: cid, minutes: mins });
+                  const a = await api("start", {
+                    id: cid,
+                    minutes: mins,
+                    lateTime: lateTime || undefined,
+                  });
                   round(a.sid);
                   update(null);
                   load(await api("list"), "live");
@@ -866,7 +946,13 @@ export default function Home() {
                 ) : (
                   sessions.map((r) => (
                     <div className="row" key={r.id}>
-                      {date(r.start)}　
+                      {date(r.start)}
+                      {r.late_at != null && (
+                        <>
+                          {" "}
+                          <small>上課 {hhmm(r.late_at - 60000)}</small>
+                        </>
+                      )}　
                       {
                         d.marks.filter((m) => m.sid === r.id && present(m))
                           .length
@@ -934,6 +1020,7 @@ export default function Home() {
           <section>
             <small>
               {c?.name} · {date(s.start)}
+              {s.late_at != null && ` · ${lateNote(s.late_at)}`}
             </small>
             <h2>
               已到 {count} 人 · 其餘 {list.length - count} 人

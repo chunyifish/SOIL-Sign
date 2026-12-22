@@ -20,6 +20,22 @@ async function hash(s: string) {
     (x) => x.toString(16).padStart(2, "0"),
   ).join("");
 }
+function parseTaipeiLateAt(lateTime: unknown, now: number): number | null {
+  if (lateTime == null || lateTime === "") return null;
+  const value = z
+    .string()
+    .trim()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/)
+    .parse(lateTime);
+  const date = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(now));
+  // 教師指定 HH:mm 時，該分鐘內（HH:mm:00–59）仍算出席，下一分鐘 HH:(mm+1):00 起算遲到。
+  return Date.parse(`${date}T${value}:00+08:00`) + 60000;
+}
 export async function POST(req: Request) {
   if (
     req.headers.get("x-soil") !== "1" ||
@@ -48,7 +64,8 @@ export async function POST(req: Request) {
         p.token !== (await hash(s.secret + ":" + t))
       )
         return fail("連結已過期，請重新掃描投影畫面。");
-      if (op === "scan") return reply({ name: s.name });
+      if (op === "scan")
+        return reply({ name: s.name, late_at: s.late_at ?? null });
       const num = txt.parse(p.num);
       if (
         !JSON.parse(s.roster).some(
@@ -56,9 +73,11 @@ export async function POST(req: Request) {
         )
       )
         return fail("學號或姓名不符，請確認課程和資料。");
+      const markStatus = s.late_at != null && now >= s.late_at ? "遲到" : "出席";
       await q(
-        "INSERT OR IGNORE INTO marks SELECT id,?,'出席',?,'' FROM rounds WHERE id=? AND end>?",
+        "INSERT OR IGNORE INTO marks SELECT id,?,?,?,'' FROM rounds WHERE id=? AND end>?",
         num,
+        markStatus,
         now,
         id,
         Date.now(),
@@ -102,6 +121,7 @@ export async function POST(req: Request) {
               start: timestamp,
               end: timestamp,
               roster: z.string(),
+              late_at: timestamp.nullable().optional(),
             }),
           ),
           marks: z.array(
@@ -136,13 +156,14 @@ export async function POST(req: Request) {
         rounds.set(r.id, key);
         jobs.push(
           q(
-            "INSERT INTO rounds VALUES(?,?,?,?,?,?)",
+            "INSERT INTO rounds(id,course,roster,start,end,secret,late_at) VALUES(?,?,?,?,?,?,?)",
             key,
             ids.get(r.course),
             clean(r.roster),
             r.start,
             Math.min(now, r.end),
             crypto.randomUUID(),
+            r.late_at ?? null,
           ),
         );
       }
@@ -182,14 +203,38 @@ export async function POST(req: Request) {
           data,
         ).run();
     }
+    if (op === "deleteCourse") {
+      const courseId = txt.parse(id);
+      const target = await q(
+        "SELECT id FROM courses WHERE id=?",
+        courseId,
+      ).first();
+      if (!target) return fail("找不到課程。");
+      const active = await q(
+        "SELECT 1 FROM rounds WHERE course=? AND end>? LIMIT 1",
+        courseId,
+        now,
+      ).first();
+      if (active) return fail("此課程尚有進行中的點名，請先結束點名再刪除。");
+      await db.batch([
+        q(
+          "DELETE FROM marks WHERE sid IN (SELECT id FROM rounds WHERE course=?)",
+          courseId,
+        ),
+        q("DELETE FROM rounds WHERE course=?", courseId),
+        q("DELETE FROM courses WHERE id=?", courseId),
+      ]);
+    }
     if (op === "start") {
       const sid = crypto.randomUUID();
+      const lateAt = parseTaipeiLateAt(p.lateTime, now);
       const result = await q(
-        "INSERT INTO rounds SELECT ?,id,roster,?,?,? FROM courses WHERE id=? AND roster!='[]' AND NOT EXISTS(SELECT 1 FROM rounds WHERE course=? AND end>?)",
+        "INSERT INTO rounds(id,course,roster,start,end,secret,late_at) SELECT ?,id,roster,?,?,?,? FROM courses WHERE id=? AND roster!='[]' AND NOT EXISTS(SELECT 1 FROM rounds WHERE course=? AND end>?)",
         sid,
         now,
         now + z.number().int().min(1).max(120).parse(p.minutes) * 60000,
         crypto.randomUUID(),
+        lateAt,
         id,
         id,
         now,
@@ -230,13 +275,16 @@ export async function POST(req: Request) {
         end: s.end,
         now,
         tick,
+        late_at: s.late_at ?? null,
         token: await hash(s.secret + ":" + tick),
         marks: (await q("SELECT * FROM marks WHERE sid=?", id).all()).results,
       });
     }
     const [courses, rounds, marks] = await db.batch([
       q("SELECT * FROM courses ORDER BY rowid DESC"),
-      q("SELECT id,course,start,end,roster FROM rounds ORDER BY start DESC"),
+      q(
+        "SELECT id,course,start,end,roster,late_at FROM rounds ORDER BY start DESC",
+      ),
       q("SELECT * FROM marks"),
     ]);
     return reply({

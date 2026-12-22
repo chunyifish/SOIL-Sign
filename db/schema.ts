@@ -20,6 +20,7 @@ export const rounds = sqliteTable("rounds", {
   start: integer().notNull(),
   end: integer().notNull(),
   secret: text().notNull(),
+  lateAt: integer("late_at"),
 });
 export const marks = sqliteTable(
   "marks",

@@ -336,6 +336,23 @@ section > label:first-child {
   padding: 20px 0;
   border-top: 1px solid var(--line);
 }
+.delete-box {
+  margin-top: 24px;
+  padding: 18px 22px;
+  border: 1px solid #f0cbc0;
+  border-radius: 12px;
+  background: #fff7f4;
+  font-size: 14px;
+  color: #7c2d17;
+}
+.danger {
+  color: #962d12;
+  border-color: #e4b4a6;
+  background: #fff;
+}
+.danger:hover {
+  background: #ffe6df;
+}
 .tabs {
   border-bottom: 1px solid var(--line);
   gap: 24px;
