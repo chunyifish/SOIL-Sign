@@ -1,0 +1,10 @@
+__pycache__/
+/film/vendor/
+/film/frames/
+/film/tex/
+/film/score.wav
+/film/silent.mp4
+/film/voice/*.jsonl
+/film/voice/*.mp3
+/film/voice/*.wav
+/film/voice/*.ass

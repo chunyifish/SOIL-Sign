@@ -1,4 +1,23 @@
-# vinext-starter
+# SOIL Sign｜課堂點名
+
+[開啟 SOIL Sign](https://soil-sign.chunyifish.chatgpt.site/) · [台灣華語介紹影片](media/outputs/SOIL-Sign-TW.mp4) · [繁體中文字幕](media/outputs/SOIL-Sign-TW.srt)
+
+[![SOIL Sign 的筆電與手機報到畫面](media/outputs/SOIL-Sign-cover.jpg)](media/outputs/SOIL-Sign-TW.mp4)
+
+SOIL Sign 是供單一教師管理多門課程的 QR Code 點名系統。教師可以匯入 Excel 名單、投影限時動態 QR Code、核對到課人數，並在學期出席表補登或匯出紀錄。
+
+學生掃描教室投影的 QR Code，填寫學號與姓名即可報到，無須登入。影片中的 QR Code 只連到產品首頁。名單核對無法完全防止代簽。
+
+## 存取與部署
+
+正式站教師功能限網站擁有者使用。另建網站時，請使用自己的 Sites 專案識別碼、獨立 D1 資料庫，並將 `app/api/route.ts` 中首次綁定用的信箱摘要改為自己的設定。身分標頭僅可由受信任的 Sites 登入服務注入。請勿將本機開發伺服器直接對外開放。
+
+## 影片與模型
+
+- [配樂版](media/outputs/SOIL-Sign-Film.mp4) · [台灣華語旁白音軌](media/outputs/SOIL-Sign-TW-voice.wav)
+- [3D 教室模型](media/outputs/SOIL-Sign-Classroom.glb) · [Python 建模、渲染和配音說明](media/film/README.md)
+
+## Framework setup
 
 A clean full-stack starter running on [vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and Drizzle support.
 
