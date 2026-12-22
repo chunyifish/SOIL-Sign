@@ -43,7 +43,20 @@ nav {
   height: auto;
   display: block;
 }
-.avatar,
+.logout {
+  margin-left: auto;
+  padding: 6px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+@media (max-width: 390px) {
+  nav {
+    flex-wrap: wrap;
+  }
+  nav .logo {
+    width: 94px;
+  }
+}
 i {
   display: grid;
   place-items: center;

@@ -55,8 +55,9 @@ async function api(op: string, p = {}) {
     body: JSON.stringify({ ...p, op }),
   });
   const a = (await r.json()) as any;
+  if (op === "list" && r.status === 403) return { denied: true };
   if (a.error) throw Error(a.error);
-  if (op !== "list" && (a.login || a.setup)) throw Error("請重新登入");
+  if (op !== "list" && a.login) throw Error("請重新登入");
   return a;
 }
 async function excel(name: string, rows: string[][]) {
@@ -167,7 +168,7 @@ export default function Home() {
     }
   }
   const load = (a: any, m = "home") => {
-    if (a.login || a.setup) return go(a.login ? "login" : "setup");
+    if (a.login || a.denied) return go(a.login ? "login" : "denied");
     data(a);
     go(m);
   };
@@ -229,7 +230,7 @@ export default function Home() {
   }, [mode, sid]);
   const msg = err && <p role="alert">{err}</p>;
   const back = () => run(async () => load(await api("list")));
-  if (["load", "setup", "login", "scan"].includes(mode))
+  if (["load", "denied", "login", "scan"].includes(mode))
     return (
       <div className="welcome">
         {logo}
@@ -242,45 +243,36 @@ export default function Home() {
             ))}
           {mode === "login" && (
             <>
-              <h1>教師工作區</h1>
-              <p>請使用已綁定的 ChatGPT 帳號。學生請掃描課堂上的 QR Code。</p>
+              <small>教師個人版</small>
+              <h1>SOIL Sign 課堂點名</h1>
+              <p>學生請掃描老師投影的 QR Code 報到，無須登入。</p>
               <a
                 className="primary"
                 target="_top"
                 href="/signin-with-chatgpt?return_to=/"
               >
-                教師登入
+                使用 ChatGPT 帳號登入教師個人版
               </a>
+              <p className="hint">
+                僅限授課教師。登入時會以 ChatGPT
+                帳號識別碼及電子郵件確認管理權限。
+              </p>
             </>
           )}
-          {mode === "setup" && (
+          {mode === "denied" && (
             <>
-              <small>教師個人版</small>
-              <h1>啟用課堂點名</h1>
+              <h1>此帳號沒有教師權限</h1>
               <p>
-                輸入本機保存的首次啟用碼，將目前的 ChatGPT
-                帳號綁定為唯一教師。日後登入會用此帳號識別您的管理權限。
+                學生請掃描課堂 QR Code 直接報到。教師請切換至建立網站的 ChatGPT
+                帳號。
               </p>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const code = new FormData(e.currentTarget).get("code");
-                  run(async () => load(await api("activate", { code })));
-                }}
+              <a
+                className="primary"
+                target="_top"
+                href="/signout-with-chatgpt?return_to=/"
               >
-                <label>
-                  教師啟用碼
-                  <input
-                    required
-                    name="code"
-                    type="password"
-                    placeholder="貼上 24 碼啟用碼"
-                  />
-                </label>
-                <button disabled={busy} className="primary">
-                  綁定並開始使用
-                </button>
-              </form>
+                登出目前帳號
+              </a>
             </>
           )}
           {mode === "scan" && (
@@ -459,7 +451,13 @@ export default function Home() {
           >
             資料備份
           </button>
-          <span className="avatar">李</span>
+          <a
+            className="logout"
+            target="_top"
+            href="/signout-with-chatgpt?return_to=/"
+          >
+            登出
+          </a>
         </nav>
       </header>
       <main>
@@ -704,7 +702,7 @@ export default function Home() {
           <section>
             <small>設定點名時間</small>
             <h1>{c?.name}</h1>
-            <p>請先確認學生可免登入開啟網站。私人網站僅供教師測試。</p>
+            <p>學生掃描投影的 QR Code 即可報到，無須登入 ChatGPT。</p>
             {[5, 15, 30, 60].map((n) => (
               <button
                 key={n}

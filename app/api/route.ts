@@ -71,19 +71,19 @@ export async function POST(req: Request) {
       return m ? reply(m) : fail("點名已截止");
     }
     const u = await getChatGPTUser();
-    if (!u) return reply({ login: true });
+    if (!u) return reply({ login: true }, 401);
     let owner = await q("SELECT uid FROM owner WHERE id=1").first<any>();
-    if (!owner && op === "activate") {
-      if (
-        (await hash(txt.parse(p.code))) !==
-        "439914988a6b939d25e66f6896b682bd161050cb9d0916d49144cb660e4a1d0d"
-      )
-        return fail("啟用碼不正確");
+    // Only the verified Sites owner email can bootstrap the site-scoped ID.
+    if (
+      !owner &&
+      op === "list" &&
+      (await hash(u.email.trim().toLowerCase())) ===
+        "bbc18209ae69f737cbc961e5ee9dd489fa92b0fda35bd37a6674170933e8d6c4"
+    ) {
       await q("INSERT OR IGNORE INTO owner VALUES(1,?)", u.userId).run();
       owner = await q("SELECT uid FROM owner WHERE id=1").first<any>();
     }
-    if (!owner) return reply({ setup: true });
-    if (owner.uid !== u.userId)
+    if (!owner || owner.uid !== u.userId)
       return reply(
         { error: "僅限指定教師使用，學生請掃描課堂 QR Code。" },
         403,
