@@ -3,7 +3,11 @@ import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   ScanLine,
-  BookOpen,
+  CalendarCheck,
+  ClipboardPaste,
+  FileUp,
+  ChevronLeft,
+  ChevronRight,
   Plus,
   Users,
   History,
@@ -62,12 +66,13 @@ async function excel(name: string, rows: string[][]) {
   );
 }
 const logo = (
-  <strong className="logo">
-    <i>
-      <ScanLine size={26} />
-    </i>
-    SOIL Sign
-  </strong>
+  <img
+    src="/soil-sign.svg"
+    className="logo"
+    alt="SOIL Sign"
+    width="168"
+    height="60"
+  />
 );
 export default function Home() {
   const [mode, set] = useState("load"),
@@ -91,25 +96,61 @@ export default function Home() {
   const [edit, select] = useState(""),
     [status, change] = useState("補登"),
     [note, reason] = useState("");
+  const [page, setPage] = useState(0),
+    [paste, setPaste] = useState(false),
+    [matrix, showMatrix] = useState(false);
   const c = d.courses.find((x) => x.id === cid),
     sessions = d.rounds.filter((x) => x.course === cid),
     s = sessions.find((x) => x.id === sid);
   const rows: Pair[] = raw
     .split(/\r?\n/)
     .filter((x) => x.trim())
-    .map(
-      (x) =>
-        x
-          .trim()
-          .split(/[\t,， ]+/)
-          .map((v) => v.trim()) as Pair,
+    .map((x) =>
+      x
+        .trim()
+        .split(/[\t,， ]+/)
+        .map((v) => v.trim()),
     )
+    .map(([id, ...rest]) => [id, rest.join(" ")] as Pair)
     .filter((r) => r[0] !== "學號");
   const valid =
     rows.every((x) => x.length === 2 && x.every(Boolean)) &&
     new Set(rows.map((x) => x[0])).size === rows.length &&
     rows.length <= 500;
+  const pages = Math.max(1, Math.ceil(rows.length / 6));
+  function importFile(file?: File) {
+    if (!file) return;
+    run(async () => {
+      if (!file.name.toLowerCase().endsWith(".xlsx"))
+        throw Error("請上傳 Excel .xlsx 檔案");
+      const { readSheet } = await import("read-excel-file/browser");
+      const sheet = await readSheet(file);
+      if (
+        String(sheet[0]?.[0]).trim() !== "學號" ||
+        String(sheet[0]?.[1]).trim() !== "姓名"
+      )
+        throw Error("第一列請使用「學號」「姓名」兩個欄位");
+      const items = sheet
+        .slice(1)
+        .filter((r) => r.some((v) => v != null && String(v).trim()));
+      if (
+        !items.length ||
+        items.some(
+          (r) => !String(r[0] ?? "").trim() || !String(r[1] ?? "").trim(),
+        )
+      )
+        throw Error("請確認每一列都有學號及姓名");
+      setPage(0);
+      setPaste(false);
+      roster(
+        items
+          .map((r) => [String(r[0]).trim(), String(r[1]).trim()].join("\t"))
+          .join("\n"),
+      );
+    });
+  }
   const go = (m: string) => {
+    if (m !== mode) window.scrollTo(0, 0);
     error("");
     select("");
     set(m);
@@ -191,8 +232,8 @@ export default function Home() {
   if (["load", "setup", "login", "scan"].includes(mode))
     return (
       <div className="welcome">
+        {logo}
         <section>
-          {logo}
           {mode === "load" &&
             (err ? (
               <button onClick={() => location.reload()}>重新整理</button>
@@ -244,7 +285,8 @@ export default function Home() {
           )}
           {mode === "scan" && (
             <>
-              <h1>{student?.name || "課堂報到"}</h1>
+              <small>課堂報到</small>
+              <h1>{student?.name || "掃碼報到"}</h1>
               {receipt ? (
                 <>
                   <h2>已記錄 · {receipt.status}</h2>
@@ -271,12 +313,14 @@ export default function Home() {
                       姓名
                       <input name="name" required />
                     </label>
-                    <p>
-                      供授課教師核對出席，系統會保存報到時間與狀態。請在掃碼後一分鐘內送出。
-                    </p>
                     <button disabled={busy} className="primary">
                       確認報到
                     </button>
+                    <p className="hint">
+                      請在掃碼後一分鐘內送出。
+                      <br />
+                      資料僅供授課教師核對出席。
+                    </p>
                   </form>
                 )
               )}
@@ -297,39 +341,44 @@ export default function Home() {
     : 0;
   const qr = live && (
     <div className="qr">
-      <h2>{c?.name}</h2>
-      {left && !err ? (
-        <QRCodeSVG
-          size={300}
-          marginSize={4}
-          value={
-            location.origin +
-            "/?scan=" +
-            sid +
-            "&t=" +
-            live.tick +
-            "&k=" +
-            live.token
-          }
-        />
-      ) : (
-        <h2>{err || "點名已結束"}</h2>
-      )}
-      <b>
-        {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-      </b>
-      <p>
-        已到 {count} / {list.length} 人 · 每 15 秒換碼
-      </p>
+      <div className="code">
+        {left && !err ? (
+          <QRCodeSVG
+            size={300}
+            marginSize={4}
+            value={
+              location.origin +
+              "/?scan=" +
+              sid +
+              "&t=" +
+              live.tick +
+              "&k=" +
+              live.token
+            }
+          />
+        ) : (
+          <h2>{err || "點名已結束"}</h2>
+        )}
+      </div>
+      <div className="readout">
+        {mode === "display" && logo}
+        <h2>{c?.name}</h2>
+        {left > 0 && <p>掃碼報到</p>}
+        <small>剩餘時間</small>
+        <b>
+          {String(Math.floor(left / 60)).padStart(2, "0")}:
+          {String(left % 60).padStart(2, "0")}
+        </b>
+        <strong>
+          已到 {count} / {list.length} 人
+        </strong>
+        <progress aria-label="報到進度" value={count} max={list.length || 1} />
+      </div>
+      <div className="refresh">QR Code 每 15 秒更新</div>
     </div>
   );
   if (mode === "display")
-    return (
-      <div className="project">
-        {logo}
-        {qr || msg || "載入中…"}
-      </div>
-    );
+    return <div className="project">{qr || msg || "載入中…"}</div>;
   function open(r: Round, m: string) {
     course(r.course);
     round(r.id);
@@ -337,6 +386,8 @@ export default function Home() {
     go(m);
   }
   function form(x?: Course) {
+    setPage(0);
+    setPaste(false);
     course(x?.id || "");
     title(x?.name || "");
     roster(
@@ -393,17 +444,19 @@ export default function Home() {
       ],
     };
   }
+  const table = mode === "history" && matrix ? report().matrix.slice(1) : [];
   return (
     <>
       <header>
         <nav>
           {logo}
-          <button onClick={back}>
-            <BookOpen />
+          <button className={mode !== "backup" ? "active" : ""} onClick={back}>
             我的課程
           </button>
-          <button className="push" onClick={() => go("backup")}>
-            <Database />
+          <button
+            className={mode === "backup" ? "active" : ""}
+            onClick={() => go("backup")}
+          >
             資料備份
           </button>
           <span className="avatar">李</span>
@@ -412,7 +465,7 @@ export default function Home() {
       <main>
         {mode !== "home" && (
           <button className="link" onClick={back}>
-            返回我的課程
+            <ChevronLeft /> 返回我的課程
           </button>
         )}
         {msg}
@@ -420,7 +473,6 @@ export default function Home() {
           <>
             <div className="line">
               <div>
-                <small>李俊儀老師 · 教師個人版</small>
                 <h1>我的課程</h1>
               </div>
               <button className="primary" onClick={() => form()}>
@@ -451,24 +503,21 @@ export default function Home() {
               </section>
             )}
             <div className="grid">
-              {d.courses.map((x) => {
+              {d.courses.map((x, idx) => {
                 const rs = d.rounds.filter((r) => r.course === x.id),
                   active = rs.find((r) => r.end > d.now),
                   n = JSON.parse(x.roster).length;
                 return (
                   <section key={x.id}>
-                    <div className="line">
-                      <i>
-                        <BookOpen />
-                      </i>
-                      <button onClick={() => form(x)}>
-                        <Settings2 />
-                        管理名單
-                      </button>
-                    </div>
+                    <img
+                      alt=""
+                      className="plant"
+                      src={"/plant-" + (idx % 4) + ".svg"}
+                    />
                     <h2>{x.name}</h2>
                     <p>
-                      <Users /> {n} 位學生　·　{rs.length} 次點名
+                      <Users /> {n} 人　｜　
+                      <CalendarCheck /> 已點名 {rs.length} 次
                     </p>
                     <div className="line">
                       <button
@@ -483,8 +532,13 @@ export default function Home() {
                         <ScanLine />
                         {active ? "查看點名" : n ? "開始點名" : "加入學生"}
                       </button>
+                      <button onClick={() => form(x)}>
+                        <Settings2 />
+                        管理名單
+                      </button>
                       <button
                         onClick={() => {
+                          showMatrix(false);
                           course(x.id);
                           go("history");
                         }}
@@ -500,83 +554,151 @@ export default function Home() {
           </>
         )}
         {mode === "form" && (
-          <section>
+          <>
             <h1>{c ? "管理課程" : "新增課程"}</h1>
-            <label>
-              課程名稱
-              <input
-                value={name}
-                placeholder="例如 115-1 教學媒體與運用"
-                onChange={(e) => title(e.target.value)}
-              />
-            </label>
-            <label>
-              匯入 Excel（.xlsx）
-              <input
-                type="file"
-                accept=".xlsx"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f)
-                    run(async () => {
-                      const { readSheet } = await import(
-                        "read-excel-file/browser"
-                      );
-                      const a = await readSheet(f);
-                      if (
-                        !a.length ||
-                        String(a[0][0]).trim() !== "學號" ||
-                        String(a[0][1]).trim() !== "姓名"
+            <div className="split">
+              <section>
+                <label>
+                  課程名稱
+                  <input
+                    value={name}
+                    maxLength={80}
+                    placeholder="請輸入課程名稱"
+                    onChange={(e) => title(e.target.value)}
+                  />
+                </label>
+                <div className="line">
+                  <strong>名單匯入</strong>
+                  <button
+                    className="link"
+                    onClick={() =>
+                      run(() =>
+                        excel("名單範本", [
+                          ["學號", "姓名"],
+                          ["S001", "範例學生"],
+                        ]),
                       )
-                        throw Error("第一列請使用「學號」「姓名」兩個欄位");
-                      roster(
-                        a
-                          .slice(1)
-                          .map((r) => [r[0], r[1]].join("\t"))
-                          .join("\n"),
-                      );
-                    });
-                }}
-              />
-            </label>
-            <label>
-              名單預覽 · 每行一人，學號與姓名以空格或 Tab 分隔
-              <textarea
-                rows={8}
-                value={raw}
-                placeholder="S001 王小明"
-                onChange={(e) => roster(e.target.value)}
-              />
-            </label>
-            <p>
-              {valid
-                ? rows.length + " 位學生，儲存後僅影響未來場次。"
-                : "請檢查重複學號、缺漏欄位或超過 500 人。"}
-            </p>
-            <button
-              className="primary"
-              disabled={busy || !name.trim() || !valid}
-              onClick={() =>
-                run(async () =>
-                  load(await api("save", { id: cid, name, rows })),
-                )
-              }
-            >
-              儲存課程
-            </button>{" "}
-            <button
-              onClick={() =>
-                run(() =>
-                  excel("範本", [
-                    ["學號", "姓名"],
-                    ["S001", "範例學生"],
-                  ]),
-                )
-              }
-            >
-              下載範本
-            </button>
-          </section>
+                    }
+                  >
+                    <Download />
+                    下載範本
+                  </button>
+                </div>
+                <label
+                  className="drop"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    importFile(e.dataTransfer.files[0]);
+                  }}
+                >
+                  <FileUp size={32} />
+                  點擊或拖放 Excel（.xlsx）檔案至此
+                  <span>首列為學號、姓名，匯入後會更新預覽</span>
+                  <input
+                    type="file"
+                    accept=".xlsx"
+                    onChange={(e) => {
+                      importFile(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <button
+                  className="wide"
+                  onClick={() => setPaste(!paste)}
+                  aria-expanded={paste}
+                >
+                  <ClipboardPaste />
+                  {paste ? "收合名單編輯" : "貼上或編輯名單"}
+                </button>
+                {paste && (
+                  <label>
+                    每行一人，學號與姓名以空格或 Tab 分隔
+                    <textarea
+                      rows={6}
+                      value={raw}
+                      onChange={(e) => {
+                        setPage(0);
+                        roster(e.target.value);
+                      }}
+                    />
+                  </label>
+                )}
+              </section>
+              <section className="preview">
+                <div className="line">
+                  <strong>名單預覽（{rows.length} 人）</strong>
+                  {!!rows.length && valid && (
+                    <small>
+                      <Check size={15} /> 格式正確
+                    </small>
+                  )}
+                </div>
+                {!valid && (
+                  <p role="alert">請檢查重複學號、缺漏欄位或超過 500 人。</p>
+                )}
+                <table>
+                  <thead>
+                    <tr>
+                      <th>學號</th>
+                      <th>姓名</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.slice(page * 6, page * 6 + 6).map(([id, n], i) => (
+                      <tr key={i}>
+                        <td>{id}</td>
+                        <td>{n}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!rows.length && <p>匯入或貼上名單後，即可在這裡核對。</p>}
+                <div className="line">
+                  第 {page + 1} 頁 / 共 {pages} 頁
+                  <div>
+                    <button disabled={!page} onClick={() => setPage(page - 1)}>
+                      <ChevronLeft />
+                      上一頁
+                    </button>{" "}
+                    <button
+                      disabled={page + 1 >= pages}
+                      onClick={() => setPage(page + 1)}
+                    >
+                      下一頁
+                      <ChevronRight />
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <div className="line save">
+              <span>變更僅適用於之後的點名</span>
+              <div>
+                <button onClick={back}>取消</button>{" "}
+                <button
+                  className="primary"
+                  disabled={busy || !name.trim() || !valid}
+                  onClick={() => {
+                    if (
+                      c &&
+                      JSON.parse(c.roster).length &&
+                      !rows.length &&
+                      !confirm("確定清空本課程的名單？")
+                    )
+                      return;
+                    run(async () =>
+                      load(await api("save", { id: cid, name, rows })),
+                    );
+                  }}
+                >
+                  <Check />
+                  儲存課程
+                </button>
+              </div>
+            </div>
+          </>
         )}
         {mode === "start" && (
           <section>
@@ -620,46 +742,153 @@ export default function Home() {
         )}
 
         {mode === "history" && (
-          <section>
-            <small>歷史紀錄</small>
-            <h1>{c?.name}</h1>
+          <div className="history">
+            <div className="line">
+              <h1>{c?.name}</h1>
+              {sessions.length > 0 && (
+                <div>
+                  <button
+                    onClick={() =>
+                      run(() => excel(c!.name + "明細", report().details))
+                    }
+                  >
+                    <FileSpreadsheet />
+                    匯出明細
+                  </button>{" "}
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      run(() => excel(c!.name + "出席率", report().matrix))
+                    }
+                  >
+                    <Download />
+                    匯出學期表
+                  </button>
+                </div>
+              )}
+            </div>
             {sessions.length ? (
               <>
-                <button
-                  onClick={() =>
-                    run(() => excel(c!.name + "明細", report().details))
-                  }
-                >
-                  <FileSpreadsheet />
-                  匯出明細
-                </button>{" "}
-                <button
-                  onClick={() =>
-                    run(() => excel(c!.name + "出席率", report().matrix))
-                  }
-                >
-                  匯出學期表
-                </button>
-                <p>
-                  出席率含出席、補登及遲到。請假計入總次數，未在名單內的場次不列入。
-                </p>
-                {sessions.map((r) => (
-                  <div className="row" key={r.id}>
-                    {date(r.start)}　
-                    {d.marks.filter((m) => m.sid === r.id && present(m)).length}
-                    /{JSON.parse(r.roster).length} 人
-                    <button
-                      onClick={() => open(r, r.end > d.now ? "live" : "detail")}
-                    >
-                      {r.end > d.now ? "進行中" : "查看與補登"}
-                    </button>
-                  </div>
-                ))}
+                <div className="tabs">
+                  <button
+                    className={!matrix ? "active" : ""}
+                    onClick={() => showMatrix(false)}
+                  >
+                    歷史紀錄
+                  </button>
+                  <button
+                    className={matrix ? "active" : ""}
+                    onClick={() => showMatrix(true)}
+                  >
+                    學期出席表
+                  </button>
+                </div>
+                {matrix ? (
+                  <>
+                    <div className="line legend">
+                      <div>
+                        {["出席", "缺席", "遲到", "請假", "補登", "未報到"].map(
+                          (v) => (
+                            <span data-state={v} key={v}>
+                              {v}
+                            </span>
+                          ),
+                        )}
+                      </div>
+                      點選狀態可補登或修正
+                    </div>
+                    <div className="scroll">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>學號</th>
+                            <th>姓名</th>
+                            {sessions.map((r) => (
+                              <th key={r.id}>{date(r.start)}</th>
+                            ))}
+                            <th>出席率</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {table.map(([num, n, rate, ...states]) => (
+                            <tr key={num}>
+                              <td>{num}</td>
+                              <td>{n}</td>
+                              {states.map((v, i) => (
+                                <td key={i}>
+                                  {v === "—" ? (
+                                    v
+                                  ) : (
+                                    <button
+                                      data-state={v}
+                                      aria-label={
+                                        n +
+                                        " " +
+                                        date(sessions[i].start) +
+                                        " " +
+                                        v
+                                      }
+                                      onClick={() => {
+                                        open(sessions[i], "detail");
+                                        select(num);
+                                        change(v === "未報到" ? "補登" : v);
+                                        reason("");
+                                        setTimeout(
+                                          () =>
+                                            document
+                                              .getElementById("edit-mark")
+                                              ?.scrollIntoView({
+                                                block: "center",
+                                              }),
+                                          100,
+                                        );
+                                      }}
+                                    >
+                                      {v === "出席"
+                                        ? "✓"
+                                        : v === "缺席"
+                                          ? "✕"
+                                          : v}
+                                    </button>
+                                  )}
+                                </td>
+                              ))}
+                              <td>
+                                <strong>{rate}</strong>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p>
+                      出席、補登及遲到計為到課。請假計入總次數，未列入名單的場次以「—」標示並排除。
+                    </p>
+                  </>
+                ) : (
+                  sessions.map((r) => (
+                    <div className="row" key={r.id}>
+                      {date(r.start)}　
+                      {
+                        d.marks.filter((m) => m.sid === r.id && present(m))
+                          .length
+                      }
+                      /{JSON.parse(r.roster).length} 人
+                      <button
+                        onClick={() =>
+                          open(r, r.end > d.now ? "live" : "detail")
+                        }
+                      >
+                        {r.end > d.now ? "進行中" : "查看與補登"}
+                      </button>
+                    </div>
+                  ))
+                )}
               </>
             ) : (
               <p>尚無點名紀錄</p>
             )}
-          </section>
+          </div>
         )}
         {mode === "live" && (
           <section>
@@ -738,6 +967,7 @@ export default function Home() {
                     </button>
                   ) : (
                     <form
+                      id="edit-mark"
                       onSubmit={(e) => {
                         e.preventDefault();
                         run(async () => {

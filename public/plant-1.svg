@@ -1,0 +1,6 @@
+<svg class="w-full h-full" fill="none" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+<path d="M32 54V34" stroke="#368a72" stroke-linecap="round" stroke-width="1.6"></path>
+<path d="M32 34C20 32 12 24 14 14C20 12 26 14 30 20C31 16 32 13 32 11C33 13 34 16 35 20C39 14 45 12 50 14C52 24 44 32 32 34Z" stroke="#368a72" stroke-linejoin="round" stroke-width="1.5"></path>
+<path d="M32 34L24 20" stroke="#368a72" stroke-linecap="round" stroke-width="1.2"></path>
+<path d="M32 34L40 20" stroke="#368a72" stroke-linecap="round" stroke-width="1.2"></path>
+</svg>
