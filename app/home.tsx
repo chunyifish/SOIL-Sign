@@ -123,7 +123,8 @@ export default function Home() {
     [note, reason] = useState("");
   const [relink, setRelink] = useState(""),
     [targetNum, setTargetNum] = useState(""),
-    [relinkNote, setRelinkNote] = useState("");
+    [relinkNote, setRelinkNote] = useState(""),
+    [password, setPassword] = useState("");
   const [page, setPage] = useState(0),
     [paste, setPaste] = useState(false),
     [matrix, showMatrix] = useState(false);
@@ -198,7 +199,7 @@ export default function Home() {
     }
   }
   const load = (a: any, m = "home") => {
-    if (a.login || a.denied) return go(a.login ? "login" : "denied");
+    if (a.login) return go("login");
     data(a);
     go(m);
   };
@@ -273,36 +274,51 @@ export default function Home() {
             ))}
           {mode === "login" && (
             <>
-              <small>教師個人版</small>
+              <small>教師管理後台</small>
               <h1>SOIL Sign 課堂點名</h1>
               <p>學生請掃描老師投影的 QR Code 報到，無須登入。</p>
-              <a
-                className="primary"
-                target="_top"
-                href="/signin-with-chatgpt?return_to=/"
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run(async () => {
+                    await api("login", { password });
+                    setPassword("");
+                    const a = await api("list");
+                    const id = new URLSearchParams(location.search).get(
+                      "display",
+                    );
+                    if (id && a.rounds) {
+                      const r = a.rounds.find((x: Round) => x.id === id);
+                      if (r) {
+                        course(r.course);
+                        round(r.id);
+                        load(a, "display");
+                        return;
+                      }
+                    }
+                    load(a);
+                  });
+                }}
               >
-                使用 ChatGPT 帳號登入教師個人版
-              </a>
+                <label>
+                  教師管理密碼
+                  <input
+                    type="password"
+                    name="password"
+                    required
+                    autoComplete="current-password"
+                    placeholder="請輸入教師密碼"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </label>
+                <button disabled={busy} className="primary">
+                  登入教師後台
+                </button>
+              </form>
               <p className="hint">
-                僅限授課教師。登入時會以 ChatGPT
-                帳號識別碼及電子郵件確認管理權限。
+                僅限授課教師。登入狀態將保留 30 天（採用簽章 HttpOnly Cookie）。
               </p>
-            </>
-          )}
-          {mode === "denied" && (
-            <>
-              <h1>此帳號沒有教師權限</h1>
-              <p>
-                學生請掃描課堂 QR Code 直接報到。教師請切換至建立網站的 ChatGPT
-                帳號。
-              </p>
-              <a
-                className="primary"
-                target="_top"
-                href="/signout-with-chatgpt?return_to=/"
-              >
-                登出目前帳號
-              </a>
             </>
           )}
           {mode === "scan" && (
@@ -645,13 +661,18 @@ export default function Home() {
           >
             資料備份
           </button>
-          <a
+          <button
             className="logout"
-            target="_top"
-            href="/signout-with-chatgpt?return_to=/"
+            onClick={() =>
+              run(async () => {
+                await api("logout");
+                data({ courses: [], rounds: [], marks: [], now: 0 });
+                go("login");
+              })
+            }
           >
             登出
-          </a>
+          </button>
         </nav>
       </header>
       <main>

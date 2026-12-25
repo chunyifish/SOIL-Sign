@@ -1,6 +1,11 @@
 import { env } from "cloudflare:workers";
-import { getChatGPTUser } from "../chatgpt-auth";
 import { z } from "zod";
+import {
+  clearSessionCookie,
+  createSessionCookie,
+  isTeacherAuthenticated,
+  verifyTeacherPassword,
+} from "../../lib/auth";
 const txt = z.string().trim().min(1).max(80);
 const normId = (s: string) => s.replace(/[\s\u3000]+/g, "").toUpperCase();
 const normName = (s: string) => s.trim().replace(/[\s\u3000]+/g, " ");
@@ -127,24 +132,42 @@ export async function POST(req: Request) {
           normName(m.name) !== normName(matchedPair[1]),
       });
     }
-    const u = await getChatGPTUser();
-    if (!u) return reply({ login: true }, 401);
-    let owner = await q("SELECT uid FROM owner WHERE id=1").first<any>();
-    // Only the verified Sites owner email can bootstrap the site-scoped ID.
-    if (
-      !owner &&
-      op === "list" &&
-      (await hash(u.email.trim().toLowerCase())) ===
-        "bbc18209ae69f737cbc961e5ee9dd489fa92b0fda35bd37a6674170933e8d6c4"
-    ) {
-      await q("INSERT OR IGNORE INTO owner VALUES(1,?)", u.userId).run();
-      owner = await q("SELECT uid FROM owner WHERE id=1").first<any>();
-    }
-    if (!owner || owner.uid !== u.userId)
-      return reply(
-        { error: "僅限指定教師使用，學生請掃描課堂 QR Code。" },
-        403,
+    if (op === "logout") {
+      return Response.json(
+        { ok: true },
+        {
+          status: 200,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Set-Cookie": clearSessionCookie(req),
+          },
+        },
       );
+    }
+    if (op === "login") {
+      const expected = env.TEACHER_PASSWORD;
+      const secret = env.SESSION_SECRET;
+      if (!expected || !secret)
+        return reply(
+          { error: "尚未設定教師管理密碼（TEACHER_PASSWORD / SESSION_SECRET）。" },
+          500,
+        );
+      const submitted = typeof p.password === "string" ? p.password : "";
+      if (!submitted || !(await verifyTeacherPassword(submitted, expected)))
+        return reply({ error: "密碼錯誤，請再試一次。" }, 401);
+      return Response.json(
+        { ok: true },
+        {
+          status: 200,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Set-Cookie": await createSessionCookie(req, secret, now),
+          },
+        },
+      );
+    }
+    if (!(await isTeacherAuthenticated(req, env.SESSION_SECRET, now)))
+      return reply({ login: true }, 401);
     if (op === "restore") {
       const timestamp = z.number().int().nonnegative();
       const b = z

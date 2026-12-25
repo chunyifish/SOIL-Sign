@@ -8,9 +8,51 @@ SOIL Sign 是供單一教師管理多門課程的 QR Code 點名系統。教師�
 
 學生掃描教室投影的 QR Code，填寫學號與姓名即可報到，無須登入。影片中的 QR Code 只連到產品首頁。名單核對無法完全防止代簽。
 
-## 存取與部署
+## 存取與部署（Cloudflare Workers + D1）
 
-正式站教師功能限網站擁有者使用。另建網站時，請使用自己的 Sites 專案識別碼、獨立 D1 資料庫，並將 `app/api/route.ts` 中首次綁定用的信箱摘要改為自己的設定。身分標頭僅可由受信任的 Sites 登入服務注入。請勿將本機開發伺服器直接對外開放。
+本專案已改為獨立部署於 **Cloudflare Workers + D1**，任何 AI Agent 或開發者皆可直接以 `wrangler` 管理與部署，不再依賴 GPT Sites。
+
+- **Worker 名稱**：`soil-sign`
+- **D1 資料庫**：`soil-sign-db`（binding: `DB`，`database_id`: `14750855-5659-45b8-b2df-860e925a0e2a`）
+- **教師驗證**：透過 Cloudflare Secret `TEACHER_PASSWORD` 與 `SESSION_SECRET`（HMAC-SHA256 簽章 `HttpOnly` Cookie，有效期 30 天）。學生掃描 QR Code 報到維持免登入。
+
+### 常用 Cloudflare 指令
+
+```sh
+# 1. 安裝相依套件
+npm run install:ci
+
+# 2. 產生 Drizzle D1 migration（修改 db/schema.ts 後執行）
+npm run db:generate
+
+# 3. 打包並部署到 Cloudflare Workers
+npm run deploy
+
+# 4. 套用新 migration 至遠端 D1（請依檔名順序執行尚未套用的檔案）
+npx wrangler d1 execute soil-sign-db --remote --file drizzle/0002_typical_mad_thinker.sql
+
+# 5. 設定／更換教師密碼與 Session 金鑰
+npx wrangler secret put TEACHER_PASSWORD --config dist/server/wrangler.json
+npx wrangler secret put SESSION_SECRET --config dist/server/wrangler.json
+```
+
+### 本機開發密碼設定
+
+本機開發（`npm run dev` 或 `npm start`）可在專案根目錄建立 `.dev.vars`（已列入 `.gitignore`，不會上傳至 Git）：
+
+```env
+TEACHER_PASSWORD=your-local-password
+SESSION_SECRET=your-random-secret
+```
+
+請勿將本機開發伺服器直接對外開放。
+
+## 加退選開放簽到
+
+- 開啟點名時可勾選 **「加退選開放簽到模式」**（空名單會自動開啟），允許未列入初選名單的學生掃碼填寫學號與姓名暫時報到。
+- 學號比對會自動忽略前後空白與大小寫；姓名與初選名單不同時會標示警示。
+- 匯入正式名單後，正式學期表與匯出檔只包含正式名單（加選生未列入該場初選名單且無簽到紀錄者以 `—` 預設排除計算出席率）。
+- 退選／旁聽／打錯學號等紀錄會集中於 **「名單外紀錄」** 區塊，支援一鍵 **改掛正式學號** 或獨立匯出。
 
 ## 影片與模型
 
