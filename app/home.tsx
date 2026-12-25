@@ -20,6 +20,8 @@ import {
   Leaf,
   Trash2,
   ArrowRightLeft,
+  RotateCcw,
+  GitMerge,
 } from "lucide-react";
 type Pair = [string, string];
 type Course = { id: string; name: string; roster: string };
@@ -60,6 +62,13 @@ const hhmm = (t: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+const ymd = (t: number) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(t));
 const lateNote = (lateAt?: number | null) =>
   lateAt != null
     ? `上課 ${hhmm(lateAt - 60000)}（${hhmm(lateAt)} 起遲到）`
@@ -125,6 +134,10 @@ export default function Home() {
     [targetNum, setTargetNum] = useState(""),
     [relinkNote, setRelinkNote] = useState(""),
     [password, setPassword] = useState("");
+  const [reopenId, setReopenId] = useState(""),
+    [reopenMins, setReopenMins] = useState(5),
+    [keepLate, setKeepLate] = useState(true),
+    [reopenAllowOpen, setReopenAllowOpen] = useState(false);
   const [page, setPage] = useState(0),
     [paste, setPaste] = useState(false),
     [matrix, showMatrix] = useState(false);
@@ -185,6 +198,7 @@ export default function Home() {
     setRelink("");
     setTargetNum("");
     setRelinkNote("");
+    setReopenId("");
     set(m);
   };
   async function run(f: () => Promise<void>) {
@@ -939,11 +953,44 @@ export default function Home() {
             )}
           </>
         )}
-        {mode === "start" && (
+        {mode === "start" && (() => {
+          const todayKey = ymd(d.now || Date.now());
+          const sameDayRound = sessions.find(
+            (r) => ymd(r.start) === todayKey && r.end <= (d.now || Date.now()),
+          );
+          const hasActive = sessions.some(
+            (r) => r.end > (d.now || Date.now()),
+          );
+          return (
           <section>
             <small>設定點名時間</small>
             <h1>{c?.name}</h1>
-            <p>學生掃描投影的 QR Code 即可報到，無須登入 ChatGPT。</p>
+            <p>學生掃描投影的 QR Code 即可報到，無須登入。</p>
+            {sameDayRound && !hasActive && (
+              <div className="same-day-box">
+                <div className="badge-row">
+                  <small className="tag-warn">同日已有點名紀錄</small>
+                  <strong>{date(sameDayRound.start)}</strong>
+                </div>
+                <p>
+                  如果是同一堂課的中間下課開放補登，建議改用「重開點名」，避免在學期出席表分成兩堂課。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    open(sameDayRound, "detail");
+                    setReopenId(sameDayRound.id);
+                    setReopenMins(5);
+                    setKeepLate(sameDayRound.late_at != null);
+                    setReopenAllowOpen(Number(sameDayRound.allow_open) === 1);
+                  }}
+                >
+                  <RotateCcw />
+                  改用重開 {hhmm(sameDayRound.start)} 場次
+                </button>
+              </div>
+            )}
+            <div className="preset-row">
             {[5, 15, 30, 60].map((n) => (
               <button
                 key={n}
@@ -953,6 +1000,7 @@ export default function Home() {
                 {n} 分
               </button>
             ))}
+            </div>
             <label>
               有效分鐘數
               <input
@@ -1024,7 +1072,8 @@ export default function Home() {
               開始點名
             </button>
           </section>
-        )}
+          );
+        })()}
 
         {mode === "history" && (
           <div className="history">
@@ -1319,7 +1368,7 @@ export default function Home() {
                     )}
                   </>
                 ) : (
-                  sessions.map((r) => {
+                  sessions.map((r, idx) => {
                     const rr = JSON.parse(r.roster) as Pair[];
                     const rrIds = new Set(rr.map(([n]) => n));
                     const rMarks = d.marks.filter(
@@ -1334,6 +1383,13 @@ export default function Home() {
                           (m) => m.sid === r.id && !officialIds.has(m.num),
                         ).length
                       : 0;
+                    const isActive = r.end > d.now;
+                    const prevRound = sessions[idx + 1];
+                    const canMergePrev =
+                      !isActive &&
+                      prevRound &&
+                      prevRound.end <= d.now;
+                    const anyActive = sessions.some((x) => x.end > d.now);
                     return (
                       <div className="row" key={r.id}>
                         <div>
@@ -1362,13 +1418,51 @@ export default function Home() {
                               : ""}
                           </p>
                         </div>
-                        <button
-                          onClick={() =>
-                            open(r, r.end > d.now ? "live" : "detail")
-                          }
-                        >
-                          {r.end > d.now ? "進行中" : "查看與補登"}
-                        </button>
+                        <div className="row-actions">
+                          {!isActive && !anyActive && (
+                            <button
+                              onClick={() => {
+                                open(r, "detail");
+                                setReopenId(r.id);
+                                setReopenMins(5);
+                                setKeepLate(r.late_at != null);
+                                setReopenAllowOpen(Number(r.allow_open) === 1);
+                              }}
+                            >
+                              <RotateCcw />
+                              重開點名
+                            </button>
+                          )}
+                          {canMergePrev && (
+                            <button
+                              disabled={busy}
+                              onClick={() => {
+                                if (
+                                  confirm(
+                                    `確定將「${date(r.start)}」合併至前一場「${date(prevRound.start)}」嗎？\n相同學生會保留較佳／較早的紀錄，且合併後無法復原。`,
+                                  )
+                                )
+                                  run(async () => {
+                                    load(
+                                      await api("mergeRounds", {
+                                        fromId: r.id,
+                                        toId: prevRound.id,
+                                      }),
+                                      "history",
+                                    );
+                                  });
+                              }}
+                            >
+                              <GitMerge />
+                              併入前一場
+                            </button>
+                          )}
+                          <button
+                            onClick={() => open(r, isActive ? "live" : "detail")}
+                          >
+                            {isActive ? "進行中" : "查看與補登"}
+                          </button>
+                        </div>
                       </div>
                     );
                   })
@@ -1505,7 +1599,113 @@ export default function Home() {
                     : ""}
                 </h2>
                 {mode === "detail" && (
-                  <button onClick={() => go("history")}>歷史紀錄</button>
+                  <div className="row-actions">
+                    <button onClick={() => go("history")}>歷史紀錄</button>
+                    {!sessions.some((x) => x.end > d.now) && (
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          if (reopenId === s.id) {
+                            setReopenId("");
+                          } else {
+                            setReopenId(s.id);
+                            setReopenMins(5);
+                            setKeepLate(s.late_at != null);
+                            setReopenAllowOpen(Number(s.allow_open) === 1);
+                          }
+                        }}
+                      >
+                        <RotateCcw />
+                        重開此場點名
+                      </button>
+                    )}
+                  </div>
+                )}
+                {mode === "detail" && reopenId === s.id && (
+                  <div className="reopen-panel">
+                    <strong>重開「{date(s.start)}」點名（同堂課補登）</strong>
+                    <p style={{ margin: "4px 0 8px", fontSize: "14px" }}>
+                      保留既有已簽到紀錄並產生新 QR Code，晚到學生補登會併入同一堂課。
+                    </p>
+                    <div className="preset-row">
+                      {[3, 5, 10, 15].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          className={reopenMins === n ? "primary" : ""}
+                          onClick={() => setReopenMins(n)}
+                        >
+                          {n} 分
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        aria-label="重開分鐘數"
+                        min="1"
+                        max="120"
+                        value={reopenMins}
+                        onChange={(e) => setReopenMins(+e.target.value)}
+                      />
+                    </div>
+                    {s.late_at != null && (
+                      <label className="check-card">
+                        <input
+                          type="checkbox"
+                          checked={keepLate}
+                          onChange={(e) => setKeepLate(e.target.checked)}
+                        />
+                        <div>
+                          <strong>保留原遲到門檻</strong>
+                          <span>
+                            {lateNote(s.late_at)}（取消勾選則補登一律記為出席）
+                          </span>
+                        </div>
+                      </label>
+                    )}
+                    <label className="check-card">
+                      <input
+                        type="checkbox"
+                        checked={reopenAllowOpen || list.length === 0}
+                        disabled={list.length === 0}
+                        onChange={(e) => setReopenAllowOpen(e.target.checked)}
+                      />
+                      <div>
+                        <strong>加退選開放簽到模式</strong>
+                        <span>
+                          允許未列入本場名單的學生暫時填寫學號與姓名補登。
+                        </span>
+                      </div>
+                    </label>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await api("reopen", {
+                              id: s.id,
+                              minutes: reopenMins,
+                              keepLate: s.late_at != null ? keepLate : false,
+                              allowOpen: reopenAllowOpen || list.length === 0,
+                            });
+                            setReopenId("");
+                            update(null);
+                            load(await api("list"), "live");
+                          })
+                        }
+                      >
+                        <ScanLine />
+                        立即重開點名
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReopenId("")}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
                 )}
                 {primaryList.map(([num, a]) => {
                   const m = marks.find((x) => x.num === num);

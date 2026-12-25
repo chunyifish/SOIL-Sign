@@ -517,6 +517,44 @@ th {
   margin: 4px 0;
   color: #15382f;
 }
+.same-day-box {
+  padding: 14px 16px;
+  border: 1px solid #e4d8b8;
+  border-radius: 12px;
+  background: #fffdf7;
+  margin: 14px 0 18px;
+}
+.same-day-box p {
+  margin: 6px 0 12px;
+  font-size: 14px;
+  color: #6b4e0a;
+}
+.reopen-panel {
+  width: 100%;
+  padding: 16px;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f5f9f7;
+}
+.reopen-panel .row-actions {
+  margin-top: 10px;
+  align-items: center;
+}
+.reopen-panel input[type="number"] {
+  width: 110px;
+  margin: 0;
+}
+.reopen-panel .check-card {
+  margin: 12px 0;
+  background: #fff;
+}
+.preset-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+}
 [role="alert"] {
   background: #fff0e9;
   color: #962d12;

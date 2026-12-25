@@ -311,6 +311,137 @@ export async function POST(req: Request) {
         ? reply({ sid })
         : fail("請確認名單（或勾選加退選開放簽到），或重新整理查看進行中的場次。");
     }
+    if (op === "reopen") {
+      const targetId = txt.parse(id);
+      const minutes = z.number().int().min(1).max(120).parse(p.minutes);
+      const s = await q(
+        "SELECT id,course,end,late_at,allow_open FROM rounds WHERE id=?",
+        targetId,
+      ).first<any>();
+      if (!s) return fail("找不到場次。");
+      if (s.end > now) return fail("此場次仍在進行中，可直接使用「加 1 分鐘」。");
+      const nextLateAt =
+        p.keepLate === false ? null : (s.late_at ?? null);
+      const nextAllowOpen =
+        typeof p.allowOpen === "boolean"
+          ? p.allowOpen
+            ? 1
+            : 0
+          : Number(s.allow_open) === 1
+            ? 1
+            : 0;
+      const result = await q(
+        "UPDATE rounds SET end=?, secret=?, late_at=?, allow_open=? WHERE id=? AND end<=? AND NOT EXISTS(SELECT 1 FROM rounds r2 WHERE r2.course=rounds.course AND r2.id!=rounds.id AND r2.end>?)",
+        now + minutes * 60000,
+        crypto.randomUUID(),
+        nextLateAt,
+        nextAllowOpen,
+        targetId,
+        now,
+        now,
+      ).run();
+      return result.meta.changes
+        ? reply({ sid: targetId })
+        : fail("同課程已有其他進行中的點名，請先結束後再重開此場次。");
+    }
+    if (op === "mergeRounds") {
+      const fromId = txt.parse(p.fromId);
+      const toId = txt.parse(p.toId);
+      if (fromId === toId) return fail("來源與目標場次不可相同。");
+      const [src, dst] = await Promise.all([
+        q(
+          "SELECT id,course,roster,start,end,late_at,allow_open FROM rounds WHERE id=?",
+          fromId,
+        ).first<any>(),
+        q(
+          "SELECT id,course,roster,start,end,late_at,allow_open FROM rounds WHERE id=?",
+          toId,
+        ).first<any>(),
+      ]);
+      if (!src || !dst) return fail("找不到要合併的場次。");
+      if (src.course !== dst.course) return fail("僅可合併同一課程的場次。");
+      if (src.end > now || dst.end > now)
+        return fail("請先結束進行中的點名，再進行合併。");
+      const dstRoster = JSON.parse(dst.roster) as [string, string][];
+      const srcRoster = JSON.parse(src.roster) as [string, string][];
+      const seen = new Set(dstRoster.map(([n]) => normId(n)));
+      const mergedRoster = [...dstRoster];
+      for (const pair of srcRoster) {
+        const key = normId(pair[0]);
+        if (!seen.has(key)) {
+          seen.add(key);
+          mergedRoster.push(pair);
+        }
+      }
+      if (mergedRoster.length > 500)
+        return fail("合併後名單超過 500 人上限。");
+      const [srcMarksRes, dstMarksRes] = await Promise.all([
+        q(
+          "SELECT sid,num,status,time,note,name FROM marks WHERE sid=?",
+          fromId,
+        ).all(),
+        q(
+          "SELECT sid,num,status,time,note,name FROM marks WHERE sid=?",
+          toId,
+        ).all(),
+      ]);
+      const rank: Record<string, number> = {
+        出席: 5,
+        補登: 4,
+        遲到: 3,
+        請假: 2,
+        缺席: 1,
+      };
+      const dstMap = new Map<string, any>();
+      for (const m of dstMarksRes.results as any[]) {
+        dstMap.set(m.num, m);
+      }
+      const jobs = [
+        q(
+          "UPDATE rounds SET roster=?, allow_open=? WHERE id=?",
+          JSON.stringify(mergedRoster),
+          Number(dst.allow_open) === 1 || Number(src.allow_open) === 1 ? 1 : 0,
+          toId,
+        ),
+      ];
+      for (const m of srcMarksRes.results as any[]) {
+        const prev = dstMap.get(m.num);
+        if (!prev) {
+          jobs.push(
+            q(
+              "INSERT INTO marks(sid,num,status,time,note,name) VALUES(?,?,?,?,?,?)",
+              toId,
+              m.num,
+              m.status,
+              m.time,
+              m.note,
+              m.name ?? null,
+            ),
+          );
+        } else {
+          const rNew = rank[m.status] ?? 0;
+          const rOld = rank[prev.status] ?? 0;
+          if (rNew > rOld || (rNew === rOld && m.time < prev.time)) {
+            jobs.push(
+              q(
+                "INSERT OR REPLACE INTO marks(sid,num,status,time,note,name) VALUES(?,?,?,?,?,?)",
+                toId,
+                m.num,
+                m.status,
+                m.time,
+                m.note || prev.note || "",
+                m.name ?? prev.name ?? null,
+              ),
+            );
+          }
+        }
+      }
+      jobs.push(
+        q("DELETE FROM marks WHERE sid=?", fromId),
+        q("DELETE FROM rounds WHERE id=?", fromId),
+      );
+      await db.batch(jobs);
+    }
     if (op === "stop" || op === "extend")
       await q(
         "UPDATE rounds SET end=" +
