@@ -2,10 +2,12 @@ import { env } from "cloudflare:workers";
 import { getChatGPTUser } from "../chatgpt-auth";
 import { z } from "zod";
 const txt = z.string().trim().min(1).max(80);
+const normId = (s: string) => s.replace(/[\s\u3000]+/g, "").toUpperCase();
+const normName = (s: string) => s.trim().replace(/[\s\u3000]+/g, " ");
 const roster = z
   .array(z.tuple([txt, txt]))
   .max(500)
-  .refine((r) => new Set(r.map((x) => x[0])).size === r.length);
+  .refine((r) => new Set(r.map((x) => normId(x[0]))).size === r.length);
 const reply = (data: unknown, status = 200) =>
   Response.json(data, {
     status,
@@ -65,29 +67,65 @@ export async function POST(req: Request) {
       )
         return fail("連結已過期，請重新掃描投影畫面。");
       if (op === "scan")
-        return reply({ name: s.name, late_at: s.late_at ?? null });
-      const num = txt.parse(p.num);
-      if (
-        !JSON.parse(s.roster).some(
-          ([n, a]: string[]) => n === num && a === txt.parse(p.name),
-        )
-      )
-        return fail("學號或姓名不符，請確認課程和資料。");
-      const markStatus = s.late_at != null && now >= s.late_at ? "遲到" : "出席";
-      await q(
-        "INSERT OR IGNORE INTO marks SELECT id,?,?,?,'' FROM rounds WHERE id=? AND end>?",
-        num,
+        return reply({
+          name: s.name,
+          late_at: s.late_at ?? null,
+          allow_open: Number(s.allow_open) === 1,
+        });
+      const rawNum = normName(txt.parse(p.num)).replace(/\s+/g, "");
+      const submittedName = normName(txt.parse(p.name));
+      const sessionRoster = JSON.parse(s.roster) as [string, string][];
+      const matchedPair = sessionRoster.find(
+        ([n]) => normId(n) === normId(rawNum),
+      );
+      const allowOpen = Number(s.allow_open) === 1;
+      if (!allowOpen) {
+        if (!matchedPair || normName(matchedPair[1]) !== submittedName)
+          return fail("學號或姓名不符，請確認課程和資料。");
+      }
+      const canonicalNum = matchedPair ? matchedPair[0] : rawNum.toUpperCase();
+      if (!canonicalNum) return fail("請輸入學號。");
+      if (!matchedPair) {
+        const cnt = await q(
+          "SELECT COUNT(*) AS total FROM marks WHERE sid=?",
+          id,
+        ).first<{ total: number }>();
+        if ((cnt?.total ?? 0) >= 500)
+          return fail("本場報到人數已達上限（500 人），請聯絡老師。");
+      }
+      const storedName =
+        matchedPair && normName(matchedPair[1]) === submittedName
+          ? null
+          : submittedName;
+      const markStatus =
+        s.late_at != null && now >= s.late_at ? "遲到" : "出席";
+      const ins = await q(
+        "INSERT OR IGNORE INTO marks(sid,num,status,time,note,name) SELECT id,?,?,?,'',? FROM rounds WHERE id=? AND end>?",
+        canonicalNum,
         markStatus,
         now,
+        storedName,
         id,
         Date.now(),
       ).run();
       const m = await q(
-        "SELECT time,status FROM marks WHERE sid=? AND num=?",
+        "SELECT num,time,status,name FROM marks WHERE sid=? AND num=?",
         id,
-        num,
-      ).first();
-      return m ? reply(m) : fail("點名已截止");
+        canonicalNum,
+      ).first<any>();
+      if (!m) return fail("點名已截止");
+      return reply({
+        num: m.num,
+        name: m.name || matchedPair?.[1] || submittedName,
+        time: m.time,
+        status: m.status,
+        already: !ins.meta.changes,
+        unlisted: !matchedPair,
+        name_mismatch:
+          !!matchedPair &&
+          !!m.name &&
+          normName(m.name) !== normName(matchedPair[1]),
+      });
     }
     const u = await getChatGPTUser();
     if (!u) return reply({ login: true }, 401);
@@ -122,6 +160,7 @@ export async function POST(req: Request) {
               end: timestamp,
               roster: z.string(),
               late_at: timestamp.nullable().optional(),
+              allow_open: z.number().int().min(0).max(1).optional(),
             }),
           ),
           marks: z.array(
@@ -131,6 +170,7 @@ export async function POST(req: Request) {
               status: z.enum(["遲到", "出席", "補登", "請假", "缺席"]),
               time: timestamp,
               note: z.string().max(80),
+              name: z.string().max(80).nullable().optional(),
             }),
           ),
         })
@@ -156,7 +196,7 @@ export async function POST(req: Request) {
         rounds.set(r.id, key);
         jobs.push(
           q(
-            "INSERT INTO rounds(id,course,roster,start,end,secret,late_at) VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO rounds(id,course,roster,start,end,secret,late_at,allow_open) VALUES(?,?,?,?,?,?,?,?)",
             key,
             ids.get(r.course),
             clean(r.roster),
@@ -164,6 +204,7 @@ export async function POST(req: Request) {
             Math.min(now, r.end),
             crypto.randomUUID(),
             r.late_at ?? null,
+            r.allow_open ?? 0,
           ),
         );
       }
@@ -171,14 +212,15 @@ export async function POST(req: Request) {
         const group = b.marks.slice(i, i + 16);
         jobs.push(
           q(
-            "INSERT INTO marks VALUES " +
-              group.map(() => "(?,?,?,?,?)").join(","),
+            "INSERT INTO marks(sid,num,status,time,note,name) VALUES " +
+              group.map(() => "(?,?,?,?,?,?)").join(","),
             ...group.flatMap((m) => [
               rounds.get(m.sid),
               m.num,
               m.status,
               m.time,
               m.note,
+              m.name ?? null,
             ]),
           ),
         );
@@ -228,8 +270,11 @@ export async function POST(req: Request) {
     if (op === "start") {
       const sid = crypto.randomUUID();
       const lateAt = parseTaipeiLateAt(p.lateTime, now);
+      const allowOpen = p.allowOpen === true || p.allowOpen === 1 ? 1 : 0;
       const result = await q(
-        "INSERT INTO rounds(id,course,roster,start,end,secret,late_at) SELECT ?,id,roster,?,?,?,? FROM courses WHERE id=? AND roster!='[]' AND NOT EXISTS(SELECT 1 FROM rounds WHERE course=? AND end>?)",
+        allowOpen
+          ? "INSERT INTO rounds(id,course,roster,start,end,secret,late_at,allow_open) SELECT ?,id,roster,?,?,?,?,1 FROM courses WHERE id=? AND NOT EXISTS(SELECT 1 FROM rounds WHERE course=? AND end>?)"
+          : "INSERT INTO rounds(id,course,roster,start,end,secret,late_at,allow_open) SELECT ?,id,roster,?,?,?,?,0 FROM courses WHERE id=? AND roster!='[]' AND NOT EXISTS(SELECT 1 FROM rounds WHERE course=? AND end>?)",
         sid,
         now,
         now + z.number().int().min(1).max(120).parse(p.minutes) * 60000,
@@ -241,7 +286,7 @@ export async function POST(req: Request) {
       ).run();
       return result.meta.changes
         ? reply({ sid })
-        : fail("請確認名單，或重新整理查看進行中的場次。");
+        : fail("請確認名單（或勾選加退選開放簽到），或重新整理查看進行中的場次。");
     }
     if (op === "stop" || op === "extend")
       await q(
@@ -254,19 +299,113 @@ export async function POST(req: Request) {
       ).run();
     if (op === "mark") {
       const s = await q(
-        "SELECT roster FROM rounds WHERE id=?",
-        id,
+        "SELECT r.roster, c.roster AS course_roster FROM rounds r JOIN courses c ON c.id=r.course WHERE r.id=?",
+        txt.parse(id),
       ).first<any>();
-      if (!JSON.parse(s.roster).some((x: string[]) => x[0] === p.num))
-        return fail("不在本場名單");
-      await q(
-        "INSERT OR REPLACE INTO marks VALUES(?,?,?,?,?)",
+      if (!s) return fail("找不到場次");
+      const num = txt.parse(p.num);
+      const existing = await q(
+        "SELECT name FROM marks WHERE sid=? AND num=?",
         id,
-        p.num,
+        num,
+      ).first<{ name: string | null }>();
+      const inRound = (JSON.parse(s.roster) as string[][]).some(
+        (x) => x[0] === num,
+      );
+      const inCourse = (JSON.parse(s.course_roster) as string[][]).some(
+        (x) => x[0] === num,
+      );
+      if (!inRound && !inCourse && !existing) return fail("不在本場或正式名單");
+      await q(
+        "INSERT OR REPLACE INTO marks(sid,num,status,time,note,name) VALUES(?,?,?,?,?,?)",
+        id,
+        num,
         z.enum(["補登", "遲到", "請假", "缺席", "出席"]).parse(p.status),
         now,
         txt.parse(p.note),
+        existing?.name ?? null,
       ).run();
+    }
+    if (op === "reassign") {
+      const scope = z.enum(["round", "course"]).parse(p.scope);
+      const targetId = txt.parse(id);
+      const fromNum = txt.parse(p.fromNum);
+      const toNum = txt.parse(p.toNum);
+      const extraNote =
+        p.note == null || String(p.note).trim() === ""
+          ? ""
+          : z.string().trim().max(40).parse(p.note);
+      if (fromNum === toNum) return fail("目標學號不可與原學號相同。");
+      let courseRow: { id: string; roster: string } | null = null;
+      let sourceMarks: any[] = [];
+      if (scope === "round") {
+        const s = await q(
+          "SELECT r.id, c.id AS course_id, c.roster FROM rounds r JOIN courses c ON c.id=r.course WHERE r.id=?",
+          targetId,
+        ).first<any>();
+        if (!s) return fail("找不到場次。");
+        courseRow = { id: s.course_id, roster: s.roster };
+        sourceMarks = (
+          await q(
+            "SELECT sid,num,status,time,note,name FROM marks WHERE sid=? AND num=?",
+            targetId,
+            fromNum,
+          ).all()
+        ).results as any[];
+      } else {
+        courseRow = await q(
+          "SELECT id,roster FROM courses WHERE id=?",
+          targetId,
+        ).first<{ id: string; roster: string }>();
+        if (!courseRow) return fail("找不到課程。");
+        sourceMarks = (
+          await q(
+            "SELECT m.sid,m.num,m.status,m.time,m.note,m.name FROM marks m JOIN rounds r ON r.id=m.sid WHERE r.course=? AND m.num=?",
+            targetId,
+            fromNum,
+          ).all()
+        ).results as any[];
+      }
+      const official = JSON.parse(courseRow.roster) as [string, string][];
+      if (!official.length) return fail("請先匯入正式名單再改掛學號。");
+      if (official.some(([n]) => n === fromNum))
+        return fail("此學號已在正式名單中，無須改掛。");
+      if (!official.some(([n]) => n === toNum))
+        return fail("目標學號不在正式名單中。");
+      if (!sourceMarks.length) return fail("找不到可改掛的簽到紀錄。");
+      for (const m of sourceMarks) {
+        const clash = await q(
+          "SELECT 1 FROM marks WHERE sid=? AND num=?",
+          m.sid,
+          toNum,
+        ).first();
+        if (clash)
+          return fail(
+            scope === "round"
+              ? "目標學號在此場次已有紀錄，請先確認或直接修正。"
+              : "目標學號在部分場次已有紀錄，請進入該場次個別處理。",
+          );
+      }
+      const jobs = [];
+      for (const m of sourceMarks) {
+        const base =
+          extraNote ||
+          `由 ${fromNum}${m.name ? `（${m.name}）` : ""} 改掛`;
+        const mergedNote = (m.note ? `${m.note}；${base}` : base).slice(0, 80);
+        jobs.push(
+          q(
+            "INSERT INTO marks(sid,num,status,time,note,name) VALUES(?,?,?,?,?,?)",
+            m.sid,
+            toNum,
+            m.status,
+            m.time,
+            mergedNote,
+            m.name ?? null,
+          ),
+          q("DELETE FROM marks WHERE sid=? AND num=?", m.sid, fromNum),
+        );
+      }
+      await db.batch(jobs);
     }
     if (op === "live") {
       const s = await q("SELECT * FROM rounds WHERE id=?", id).first<any>();
@@ -276,6 +415,7 @@ export async function POST(req: Request) {
         now,
         tick,
         late_at: s.late_at ?? null,
+        allow_open: Number(s.allow_open) === 1,
         token: await hash(s.secret + ":" + tick),
         marks: (await q("SELECT * FROM marks WHERE sid=?", id).all()).results,
       });
@@ -283,7 +423,7 @@ export async function POST(req: Request) {
     const [courses, rounds, marks] = await db.batch([
       q("SELECT * FROM courses ORDER BY rowid DESC"),
       q(
-        "SELECT id,course,start,end,roster,late_at FROM rounds ORDER BY start DESC",
+        "SELECT id,course,start,end,roster,late_at,allow_open FROM rounds ORDER BY start DESC",
       ),
       q("SELECT * FROM marks"),
     ]);

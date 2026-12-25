@@ -19,6 +19,7 @@ import {
   Database,
   Leaf,
   Trash2,
+  ArrowRightLeft,
 } from "lucide-react";
 type Pair = [string, string];
 type Course = { id: string; name: string; roster: string };
@@ -29,6 +30,7 @@ type Round = {
   end: number;
   roster: string;
   late_at?: number | null;
+  allow_open?: number;
 };
 type Mark = {
   sid: string;
@@ -36,7 +38,10 @@ type Mark = {
   time: number;
   status: string;
   note: string;
+  name?: string | null;
 };
+const normId = (s: string) => s.replace(/[\s\u3000]+/g, "").toUpperCase();
+const normName = (s: string) => s.trim().replace(/[\s\u3000]+/g, " ");
 type Data = { courses: Course[]; rounds: Round[]; marks: Mark[]; now: number };
 const date = (t: number) =>
   new Date(t).toLocaleString("zh-TW", {
@@ -108,6 +113,7 @@ export default function Home() {
     [raw, roster] = useState(""),
     [mins, duration] = useState(5),
     [lateTime, setLateTime] = useState(""),
+    [allowOpen, setAllowOpen] = useState(false),
     [live, update] = useState<any>(),
     [clock, time] = useState(0),
     [student, scan] = useState<any>(),
@@ -115,6 +121,9 @@ export default function Home() {
   const [edit, select] = useState(""),
     [status, change] = useState("補登"),
     [note, reason] = useState("");
+  const [relink, setRelink] = useState(""),
+    [targetNum, setTargetNum] = useState(""),
+    [relinkNote, setRelinkNote] = useState("");
   const [page, setPage] = useState(0),
     [paste, setPaste] = useState(false),
     [matrix, showMatrix] = useState(false);
@@ -134,7 +143,7 @@ export default function Home() {
     .filter((r) => r[0] !== "學號");
   const valid =
     rows.every((x) => x.length === 2 && x.every(Boolean)) &&
-    new Set(rows.map((x) => x[0])).size === rows.length &&
+    new Set(rows.map((x) => normId(x[0]))).size === rows.length &&
     rows.length <= 500;
   const pages = Math.max(1, Math.ceil(rows.length / 6));
   function importFile(file?: File) {
@@ -172,6 +181,9 @@ export default function Home() {
     if (m !== mode) window.scrollTo(0, 0);
     error("");
     select("");
+    setRelink("");
+    setTargetNum("");
+    setRelinkNote("");
     set(m);
   };
   async function run(f: () => Promise<void>) {
@@ -295,12 +307,47 @@ export default function Home() {
           )}
           {mode === "scan" && (
             <>
-              <small>課堂報到</small>
+              <div className="badge-row">
+                <small>課堂報到</small>
+                {student?.allow_open && (
+                  <small className="tag-warn">加退選開放簽到</small>
+                )}
+              </div>
               <h1>{student?.name || "掃碼報到"}</h1>
               {receipt ? (
                 <>
                   <h2>已記錄 · {receipt.status}</h2>
-                  <p>{date(receipt.time)}（臺北時間）</p>
+                  <div className="receipt-box">
+                    <p>
+                      <strong>學號：</strong>
+                      {receipt.num}
+                    </p>
+                    {receipt.name && (
+                      <p>
+                        <strong>姓名：</strong>
+                        {receipt.name}
+                      </p>
+                    )}
+                    <p>
+                      <strong>時間：</strong>
+                      {date(receipt.time)}（臺北時間）
+                    </p>
+                  </div>
+                  {receipt.already && (
+                    <p role="alert">
+                      此學號於稍早已完成報到，系統保留原紀錄。若學號或姓名不是你本人，請立即告知授課教師。
+                    </p>
+                  )}
+                  {receipt.unlisted && !receipt.already && (
+                    <p className="hint">
+                      你目前不在初選名單內，已先暫存你的學號與姓名；待正式名單確認後，老師會以學號自動核對出席。
+                    </p>
+                  )}
+                  {receipt.name_mismatch && !receipt.already && (
+                    <p className="hint">
+                      你填寫的姓名與初選名單略有不同，若學號或姓名輸入有誤，請告知授課教師協助確認。
+                    </p>
+                  )}
                 </>
               ) : (
                 student && (
@@ -333,6 +380,14 @@ export default function Home() {
                           <br />
                         </>
                       )}
+                      {student.allow_open && (
+                        <>
+                          加退選期間，尚未在名單內的同學也可直接填寫學號與姓名報到。
+                          <br />
+                          請仔細核對學號（不分大小寫）與姓名，送出後無法自行修改。
+                          <br />
+                        </>
+                      )}
                       請在掃碼後一分鐘內送出。
                       <br />
                       資料僅供授課教師核對出席。
@@ -351,10 +406,32 @@ export default function Home() {
       ? live?.marks || []
       : d.marks.filter((m) => m.sid === sid);
   const list: Pair[] = s ? JSON.parse(s.roster) : [];
-  const count = marks.filter(present).length;
+  const officialRoster: Pair[] = c ? JSON.parse(c.roster) : [];
+  const listIds = new Set(list.map(([n]) => n));
+  const officialIds = new Set(officialRoster.map(([n]) => n));
+  const inListCount = marks.filter(
+    (m) => listIds.has(m.num) && present(m),
+  ).length;
+  const extraPresentCount = marks.filter(
+    (m) => !listIds.has(m.num) && present(m),
+  ).length;
+  const count = inListCount;
+  const isOpenRound = Boolean(
+    live?.allow_open || (s && Number(s.allow_open) === 1),
+  );
   const left = live
     ? Math.max(0, Math.ceil((live.end - live.now - clock + live.at) / 1000))
     : 0;
+  const scanUrl =
+    live && left > 0
+      ? location.origin +
+        "/?scan=" +
+        sid +
+        "&t=" +
+        live.tick +
+        "&k=" +
+        live.token
+      : "";
   const qr = live && (
     <div className="qr">
       <div className="code">
@@ -362,15 +439,7 @@ export default function Home() {
           <QRCodeSVG
             size={300}
             marginSize={4}
-            value={
-              location.origin +
-              "/?scan=" +
-              sid +
-              "&t=" +
-              live.tick +
-              "&k=" +
-              live.token
-            }
+            value={scanUrl}
           />
         ) : (
           <h2>{err || "點名已結束"}</h2>
@@ -379,17 +448,33 @@ export default function Home() {
       <div className="readout">
         {mode === "display" && logo}
         <h2>{c?.name}</h2>
-        {left > 0 && <p>掃碼報到</p>}
+        <div className="badge-row">
+          {left > 0 && <small>掃碼報到</small>}
+          {isOpenRound && <small className="tag-warn">加退選開放簽到</small>}
+        </div>
         {live.late_at != null && <small>{lateNote(live.late_at)}</small>}
         <small>剩餘時間</small>
         <b>
           {String(Math.floor(left / 60)).padStart(2, "0")}:
           {String(left % 60).padStart(2, "0")}
         </b>
-        <strong>
-          已到 {count} / {list.length} 人
-        </strong>
-        <progress aria-label="報到進度" value={count} max={list.length || 1} />
+        {isOpenRound && list.length === 0 ? (
+          <strong>已簽到 {extraPresentCount} 人</strong>
+        ) : (
+          <>
+            <strong>
+              {isOpenRound ? "名單內已到" : "已到"} {count} / {list.length} 人
+            </strong>
+            {isOpenRound && extraPresentCount > 0 && (
+              <small>另有名單外暫時簽到 {extraPresentCount} 人</small>
+            )}
+            <progress
+              aria-label="報到進度"
+              value={count}
+              max={list.length || 1}
+            />
+          </>
+        )}
       </div>
       <div className="refresh">QR Code 每 15 秒更新</div>
     </div>
@@ -417,12 +502,47 @@ export default function Home() {
     go("form");
   }
   function report() {
-    const all = new Map<string, string>(JSON.parse(c!.roster));
-    const details = [["日期", "學號", "姓名", "狀態", "登記時間", "備註"]];
-    for (const r of sessions)
-      for (const [n, a] of JSON.parse(r.roster)) {
-        if (!all.has(n)) all.set(n, a);
-        const m = d.marks.find((x) => x.sid === r.id && x.num === n);
+    const official = JSON.parse(c!.roster) as Pair[];
+    const officialSet = new Set(official.map(([n]) => n));
+    const hasOfficial = official.length > 0;
+    const roundRosterSets = new Map<string, Set<string>>();
+    const everInRoundRoster = new Set<string>();
+    const allRoundNames = new Map<string, string>();
+    for (const r of sessions) {
+      const rr = JSON.parse(r.roster) as Pair[];
+      const set = new Set<string>();
+      for (const [n, a] of rr) {
+        set.add(n);
+        everInRoundRoster.add(n);
+        if (!allRoundNames.has(n)) allRoundNames.set(n, a);
+      }
+      roundRosterSets.set(r.id, set);
+    }
+    const courseMarks = d.marks.filter((m) =>
+      sessions.some((r) => r.id === m.sid),
+    );
+    // 若已設定正式名單，正式學期表與匯出檔只列正式名單；否則暫列所有曾簽到者。
+    const baseStudents = new Map<string, string>(official);
+    if (!hasOfficial) {
+      for (const m of courseMarks) {
+        if (!baseStudents.has(m.num)) {
+          baseStudents.set(
+            m.num,
+            m.name || allRoundNames.get(m.num) || "(未填姓名)",
+          );
+        }
+      }
+    }
+    const details = [
+      ["日期", "學號", "姓名", "狀態", "登記時間", "備註", "自填姓名核對"],
+    ];
+    for (const r of sessions) {
+      const rrSet = roundRosterSets.get(r.id)!;
+      for (const [n, a] of baseStudents) {
+        const m = courseMarks.find((x) => x.sid === r.id && x.num === n);
+        if (!m && !rrSet.has(n)) continue;
+        const mismatch =
+          m?.name && normName(m.name) !== normName(a) ? m.name : "";
         details.push([
           date(r.start),
           n,
@@ -430,38 +550,87 @@ export default function Home() {
           m?.status || "未報到",
           m ? date(m.time) : "",
           m?.note || "",
+          mismatch,
         ]);
       }
+    }
+    const mismatchMap = new Map<string, string>();
+    const matrixRows = Array.from(baseStudents, ([n, a]) => {
+      const states = sessions.map((r) => {
+        const m = courseMarks.find((x) => x.sid === r.id && x.num === n);
+        if (m) {
+          if (m.name && normName(m.name) !== normName(a))
+            mismatchMap.set(`${r.id}:${n}`, m.name);
+          return m.status;
+        }
+        return roundRosterSets.get(r.id)!.has(n) ? "未報到" : "—";
+      });
+      const total = states.filter((x) => x !== "—").length;
+      return [
+        n,
+        a,
+        total
+          ? Math.round(
+              (100 *
+                states.filter((x) => ["出席", "遲到", "補登"].includes(x))
+                  .length) /
+                total,
+            ) + "%"
+          : "—",
+        ...states,
+      ];
+    });
+    const unlistedMap = new Map<
+      string,
+      { num: string; names: Set<string>; items: { r: Round; m: Mark }[]; inPastRoster: boolean }
+    >();
+    const unlistedDetails = [
+      ["日期", "學號", "自填／原姓名", "狀態", "登記時間", "備註", "來源"],
+    ];
+    if (hasOfficial) {
+      for (const r of sessions) {
+        for (const m of courseMarks.filter((x) => x.sid === r.id)) {
+          if (officialSet.has(m.num)) continue;
+          const displayName =
+            m.name || allRoundNames.get(m.num) || "(未填姓名)";
+          let g = unlistedMap.get(m.num);
+          if (!g) {
+            g = {
+              num: m.num,
+              names: new Set<string>(),
+              items: [],
+              inPastRoster: everInRoundRoster.has(m.num),
+            };
+            unlistedMap.set(m.num, g);
+          }
+          g.names.add(displayName);
+          g.items.push({ r, m });
+          unlistedDetails.push([
+            date(r.start),
+            m.num,
+            displayName,
+            m.status,
+            date(m.time),
+            m.note || "",
+            everInRoundRoster.has(m.num) ? "曾在初選名單" : "名單外簽到",
+          ]);
+        }
+      }
+    }
     return {
+      hasOfficial,
       details,
+      unlistedDetails,
+      mismatchMap,
+      unlisted: Array.from(unlistedMap.values()),
       matrix: [
         ["學號", "姓名", "出席率", ...sessions.map((r) => date(r.start))],
-        ...Array.from(all, ([n, a]) => {
-          const states = sessions.map((r) =>
-            JSON.parse(r.roster).some((x: Pair) => x[0] === n)
-              ? d.marks.find((m) => m.sid === r.id && m.num === n)?.status ||
-                "未報到"
-              : "—",
-          );
-          const total = states.filter((x) => x !== "—").length;
-          return [
-            n,
-            a,
-            total
-              ? Math.round(
-                  (100 *
-                    states.filter((x) => ["出席", "遲到", "補登"].includes(x))
-                      .length) /
-                    total,
-                ) + "%"
-              : "—",
-            ...states,
-          ];
-        }),
+        ...matrixRows,
       ],
     };
   }
-  const table = mode === "history" && matrix ? report().matrix.slice(1) : [];
+  const rep = mode === "history" && c && sessions.length ? report() : null;
+  const table = rep && matrix ? rep.matrix.slice(1) : [];
   return (
     <>
       <header>
@@ -547,14 +716,14 @@ export default function Home() {
                         className="primary"
                         onClick={() => {
                           if (active) return open(active, "live");
-                          if (!n) return form(x);
                           course(x.id);
                           setLateTime("");
+                          setAllowOpen(n === 0);
                           go("start");
                         }}
                       >
                         <ScanLine />
-                        {active ? "查看點名" : n ? "開始點名" : "加入學生"}
+                        {active ? "查看點名" : "開始點名"}
                       </button>
                       <button onClick={() => form(x)}>
                         <Settings2 />
@@ -798,6 +967,22 @@ export default function Home() {
                 "留空則不自動判斷遲到，截止前報到一律記為出席。"
               )}
             </p>
+            <label className="check-card">
+              <input
+                type="checkbox"
+                checked={allowOpen || officialRoster.length === 0}
+                disabled={officialRoster.length === 0}
+                onChange={(e) => setAllowOpen(e.target.checked)}
+              />
+              <div>
+                <strong>加退選開放簽到模式</strong>
+                <span>
+                  {officialRoster.length === 0
+                    ? "目前尚無名單，將自動開啟開放簽到：學生填寫學號與姓名即可報到，之後匯入正式名單時會以學號自動核對。"
+                    : "允許尚未列入初選名單的學生掃碼填寫學號與姓名暫時報到。之後更新正式名單時會以學號自動核對；未在名單的紀錄會集中列出並可改掛到正確學號。"}
+                </span>
+              </div>
+            </label>
             <button
               className="primary"
               disabled={busy}
@@ -807,6 +992,7 @@ export default function Home() {
                     id: cid,
                     minutes: mins,
                     lateTime: lateTime || undefined,
+                    allowOpen: allowOpen || officialRoster.length === 0,
                   });
                   round(a.sid);
                   update(null);
@@ -863,6 +1049,11 @@ export default function Home() {
                 </div>
                 {matrix ? (
                   <>
+                    {!rep?.hasOfficial && (
+                      <p role="alert">
+                        此課程尚未設定正式名單，目前暫列所有簽到紀錄。匯入正式名單後將自動對齊並分離名單外紀錄。
+                      </p>
+                    )}
                     <div className="line legend">
                       <div>
                         {["出席", "缺席", "遲到", "請假", "補登", "未報到"].map(
@@ -873,7 +1064,7 @@ export default function Home() {
                           ),
                         )}
                       </div>
-                      點選狀態可補登或修正
+                      點選狀態（含「—」）可補登或修正
                     </div>
                     <div className="scroll">
                       <table>
@@ -882,7 +1073,15 @@ export default function Home() {
                             <th>學號</th>
                             <th>姓名</th>
                             {sessions.map((r) => (
-                              <th key={r.id}>{date(r.start)}</th>
+                              <th key={r.id}>
+                                {date(r.start)}
+                                {Number(r.allow_open) === 1 && (
+                                  <>
+                                    <br />
+                                    <small className="tag-warn">開放</small>
+                                  </>
+                                )}
+                              </th>
                             ))}
                             <th>出席率</th>
                           </tr>
@@ -892,13 +1091,22 @@ export default function Home() {
                             <tr key={num}>
                               <td>{num}</td>
                               <td>{n}</td>
-                              {states.map((v, i) => (
-                                <td key={i}>
-                                  {v === "—" ? (
-                                    v
-                                  ) : (
+                              {states.map((v, i) => {
+                                const mismatch = rep?.mismatchMap.get(
+                                  `${sessions[i].id}:${num}`,
+                                );
+                                return (
+                                  <td key={i}>
                                     <button
                                       data-state={v}
+                                      data-mismatch={mismatch ? "1" : undefined}
+                                      title={
+                                        mismatch
+                                          ? `自填姓名：${mismatch}（與正式名單不同）`
+                                          : v === "—"
+                                            ? "未列入該場名單，預設排除計算（點選可補登）"
+                                            : undefined
+                                      }
                                       aria-label={
                                         n +
                                         " " +
@@ -909,7 +1117,11 @@ export default function Home() {
                                       onClick={() => {
                                         open(sessions[i], "detail");
                                         select(num);
-                                        change(v === "未報到" ? "補登" : v);
+                                        change(
+                                          v === "未報到" || v === "—"
+                                            ? "補登"
+                                            : v,
+                                        );
                                         reason("");
                                         setTimeout(
                                           () =>
@@ -927,10 +1139,11 @@ export default function Home() {
                                         : v === "缺席"
                                           ? "✕"
                                           : v}
+                                      {mismatch ? "*" : ""}
                                     </button>
-                                  )}
-                                </td>
-                              ))}
+                                  </td>
+                                );
+                              })}
                               <td>
                                 <strong>{rate}</strong>
                               </td>
@@ -940,33 +1153,204 @@ export default function Home() {
                       </table>
                     </div>
                     <p>
-                      出席、補登及遲到計為到課。請假計入總次數，未列入名單的場次以「—」標示並排除。
-                    </p>
-                  </>
-                ) : (
-                  sessions.map((r) => (
-                    <div className="row" key={r.id}>
-                      {date(r.start)}
-                      {r.late_at != null && (
+                      出席、補登及遲到計為到課。請假計入總次數，未列入該場名單且無簽到紀錄者以「—」預設排除計算。
+                      {!!rep?.mismatchMap.size && (
                         <>
                           {" "}
-                          <small>上課 {hhmm(r.late_at - 60000)}</small>
+                          黃框「*」表示學生自填姓名與正式名單不同，可點選查看核對。
                         </>
-                      )}　
-                      {
-                        d.marks.filter((m) => m.sid === r.id && present(m))
-                          .length
-                      }
-                      /{JSON.parse(r.roster).length} 人
-                      <button
-                        onClick={() =>
-                          open(r, r.end > d.now ? "live" : "detail")
-                        }
-                      >
-                        {r.end > d.now ? "進行中" : "查看與補登"}
-                      </button>
-                    </div>
-                  ))
+                      )}
+                    </p>
+                    {rep && rep.unlisted.length > 0 && (
+                      <section className="unlisted-box">
+                        <div className="line">
+                          <h2>
+                            名單外紀錄（{rep.unlisted.length} 人）
+                          </h2>
+                          <button
+                            onClick={() =>
+                              run(() =>
+                                excel(
+                                  c!.name + "名單外紀錄",
+                                  rep.unlistedDetails,
+                                ),
+                              )
+                            }
+                          >
+                            <Download />
+                            匯出名單外紀錄
+                          </button>
+                        </div>
+                        <p>
+                          以下簽到紀錄不在目前正式名單內（可能為退選、旁聽或打錯學號），不會計入上方正式學期表與正式匯出檔。若為打錯學號，可一鍵改掛到正確學號。
+                        </p>
+                        {rep.unlisted.map((u) => (
+                          <div className="row" key={u.num}>
+                            <div>
+                              <div className="badge-row">
+                                <strong>
+                                  {Array.from(u.names).join(" / ")}　{u.num}
+                                </strong>
+                                <small
+                                  className={
+                                    u.inPastRoster ? "tag-muted" : "tag-warn"
+                                  }
+                                >
+                                  {u.inPastRoster
+                                    ? "曾在初選名單"
+                                    : "名單外簽到"}
+                                </small>
+                              </div>
+                              <p>
+                                已簽到 {u.items.length} 次：
+                                {u.items
+                                  .map(
+                                    ({ r, m }) =>
+                                      `${date(r.start)}（${m.status}）`,
+                                  )
+                                  .join("、")}
+                              </p>
+                            </div>
+                            {relink !== u.num ? (
+                              <div className="row-actions">
+                                <button
+                                  onClick={() => {
+                                    setRelink(u.num);
+                                    setTargetNum("");
+                                    setRelinkNote("");
+                                  }}
+                                >
+                                  <ArrowRightLeft />
+                                  改掛正式學號
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    open(u.items[0].r, "detail")
+                                  }
+                                >
+                                  查看場次
+                                </button>
+                              </div>
+                            ) : (
+                              <form
+                                className="relink-form"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (!targetNum) return;
+                                  run(async () => {
+                                    load(
+                                      await api("reassign", {
+                                        scope: "course",
+                                        id: cid,
+                                        fromNum: u.num,
+                                        toNum: targetNum,
+                                        note: relinkNote || undefined,
+                                      }),
+                                      "history",
+                                    );
+                                    showMatrix(true);
+                                  });
+                                }}
+                              >
+                                <select
+                                  required
+                                  aria-label="選擇正式學號"
+                                  value={targetNum}
+                                  onChange={(e) => setTargetNum(e.target.value)}
+                                >
+                                  <option value="">
+                                    請選擇要改掛的正式學號
+                                  </option>
+                                  {officialRoster.map(([rn, ra]) => (
+                                    <option key={rn} value={rn}>
+                                      {rn}　{ra}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  placeholder="備註（選填，預設記錄原學號）"
+                                  maxLength={40}
+                                  value={relinkNote}
+                                  onChange={(e) =>
+                                    setRelinkNote(e.target.value)
+                                  }
+                                />
+                                <div className="row-actions">
+                                  <button
+                                    className="primary"
+                                    disabled={busy || !targetNum}
+                                  >
+                                    <Check />
+                                    確認改掛全部 {u.items.length} 筆
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setRelink("")}
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                          </div>
+                        ))}
+                      </section>
+                    )}
+                  </>
+                ) : (
+                  sessions.map((r) => {
+                    const rr = JSON.parse(r.roster) as Pair[];
+                    const rrIds = new Set(rr.map(([n]) => n));
+                    const rMarks = d.marks.filter(
+                      (m) => m.sid === r.id && present(m),
+                    );
+                    const inCnt = rMarks.filter((m) => rrIds.has(m.num)).length;
+                    const outCnt = rMarks.filter(
+                      (m) => !rrIds.has(m.num),
+                    ).length;
+                    const unlinkedCnt = officialRoster.length
+                      ? d.marks.filter(
+                          (m) => m.sid === r.id && !officialIds.has(m.num),
+                        ).length
+                      : 0;
+                    return (
+                      <div className="row" key={r.id}>
+                        <div>
+                          {date(r.start)}
+                          {Number(r.allow_open) === 1 && (
+                            <>
+                              {" "}
+                              <small className="tag-warn">開放簽到</small>
+                            </>
+                          )}
+                          {r.late_at != null && (
+                            <>
+                              {" "}
+                              <small>上課 {hhmm(r.late_at - 60000)}</small>
+                            </>
+                          )}
+                          <p>
+                            {rr.length
+                              ? `名單內 ${inCnt}/${rr.length} 人`
+                              : `已簽到 ${inCnt + outCnt} 人`}
+                            {rr.length > 0 && outCnt > 0
+                              ? `　·　名單外 ${outCnt} 人`
+                              : ""}
+                            {unlinkedCnt > 0
+                              ? `　·　${unlinkedCnt} 筆不在目前正式名單`
+                              : ""}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() =>
+                            open(r, r.end > d.now ? "live" : "detail")
+                          }
+                        >
+                          {r.end > d.now ? "進行中" : "查看與補登"}
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
               </>
             ) : (
@@ -987,6 +1371,12 @@ export default function Home() {
                 <Maximize />
                 開啟投影
               </a>
+              {scanUrl && (
+                <a target="_blank" rel="noreferrer" href={scanUrl}>
+                  <ScanLine />
+                  開啟報到頁
+                </a>
+              )}
               {left > 0 ? (
                 <>
                   <button
@@ -1016,90 +1406,273 @@ export default function Home() {
             </div>
           </section>
         )}
-        {["live", "detail"].includes(mode) && s && (
-          <section>
-            <small>
-              {c?.name} · {date(s.start)}
-              {s.late_at != null && ` · ${lateNote(s.late_at)}`}
-            </small>
-            <h2>
-              已到 {count} 人 · 其餘 {list.length - count} 人
-            </h2>
-            {mode === "detail" && (
-              <button onClick={() => go("history")}>歷史紀錄</button>
-            )}
-            {list.map(([num, a]) => {
-              const m = marks.find((x) => x.num === num);
-              return (
-                <div key={num} className="row">
-                  <div>
-                    {a}　{num}
-                    <p>
-                      {m
-                        ? m.status + " · " + date(m.time) + " " + m.note
-                        : "未報到"}
-                    </p>
-                  </div>
-                  {edit !== num ? (
-                    <button
-                      onClick={() => {
-                        select(num);
-                        change("補登");
-                        reason("");
-                      }}
-                    >
-                      登記 / 修正
-                    </button>
-                  ) : (
-                    <form
-                      id="edit-mark"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        run(async () => {
-                          const v = await api("mark", {
-                            id: sid,
-                            num,
-                            status,
-                            note,
-                          });
-                          if (mode === "live")
-                            update({
-                              ...live,
-                              marks: v.marks.filter((x: Mark) => x.sid === sid),
-                            });
-                          load(v, mode);
-                        });
-                      }}
-                    >
-                      <select
-                        aria-label="狀態"
-                        value={status}
-                        onChange={(e) => change(e.target.value)}
-                      >
-                        {["補登", "出席", "遲到", "請假", "缺席"].map((x) => (
-                          <option key={x}>{x}</option>
-                        ))}
-                      </select>
-                      <input
-                        required
-                        placeholder="修正原因"
-                        value={note}
-                        onChange={(e) => reason(e.target.value)}
-                      />
-                      <button disabled={busy}>
-                        <Check />
-                        確認
-                      </button>
-                      <button type="button" onClick={() => select("")}>
-                        取消
-                      </button>
-                    </form>
+        {["live", "detail"].includes(mode) && s && (() => {
+          const primaryList: Pair[] =
+            mode === "detail" && officialRoster.length > 0
+              ? officialRoster
+              : list;
+          const primaryIds = new Set(primaryList.map(([n]) => n));
+          const extraMarks = marks.filter((m) => !primaryIds.has(m.num));
+          const primaryPresent = marks.filter(
+            (m) => primaryIds.has(m.num) && present(m),
+          ).length;
+          const extraPresent = extraMarks.filter(present).length;
+          const canRelink = officialRoster.length > 0;
+          const renderMarkForm = (num: string, defaultStatus = "補登") => (
+            <form
+              id="edit-mark"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run(async () => {
+                  const v = await api("mark", {
+                    id: sid,
+                    num,
+                    status,
+                    note,
+                  });
+                  if (mode === "live")
+                    update({
+                      ...live,
+                      marks: v.marks.filter((x: Mark) => x.sid === sid),
+                    });
+                  load(v, mode);
+                });
+              }}
+            >
+              <select
+                aria-label="狀態"
+                value={status || defaultStatus}
+                onChange={(e) => change(e.target.value)}
+              >
+                {["補登", "出席", "遲到", "請假", "缺席"].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+              <input
+                required
+                placeholder="修正原因"
+                value={note}
+                onChange={(e) => reason(e.target.value)}
+              />
+              <button disabled={busy}>
+                <Check />
+                確認
+              </button>
+              <button type="button" onClick={() => select("")}>
+                取消
+              </button>
+            </form>
+          );
+          return (
+            <>
+              <section>
+                <div className="badge-row">
+                  <small>
+                    {c?.name} · {date(s.start)}
+                    {s.late_at != null && ` · ${lateNote(s.late_at)}`}
+                  </small>
+                  {Number(s.allow_open) === 1 && (
+                    <small className="tag-warn">開放簽到</small>
                   )}
                 </div>
-              );
-            })}
-          </section>
-        )}
+                <h2>
+                  {primaryList.length > 0
+                    ? `已到 ${primaryPresent} 人 · 其餘 ${primaryList.length - primaryPresent} 人`
+                    : `已簽到 ${extraPresent} 人`}
+                  {primaryList.length > 0 && extraMarks.length > 0
+                    ? `（另有名單外 ${extraMarks.length} 人）`
+                    : ""}
+                </h2>
+                {mode === "detail" && (
+                  <button onClick={() => go("history")}>歷史紀錄</button>
+                )}
+                {primaryList.map(([num, a]) => {
+                  const m = marks.find((x) => x.num === num);
+                  const inRound = listIds.has(num);
+                  const mismatch =
+                    m?.name && normName(m.name) !== normName(a)
+                      ? m.name
+                      : "";
+                  return (
+                    <div key={num} className="row">
+                      <div>
+                        <div className="badge-row">
+                          <span>
+                            {a}　{num}
+                          </span>
+                          {mismatch && (
+                            <small className="tag-warn">
+                              自填姓名：{mismatch}
+                            </small>
+                          )}
+                          {!m && !inRound && (
+                            <small className="tag-muted">預設排除</small>
+                          )}
+                        </div>
+                        <p>
+                          {m
+                            ? m.status + " · " + date(m.time) + " " + m.note
+                            : inRound
+                              ? "未報到"
+                              : "未列入該場初選名單（出席率預設排除）"}
+                        </p>
+                      </div>
+                      {edit !== num ? (
+                        <button
+                          onClick={() => {
+                            select(num);
+                            setRelink("");
+                            change(m ? m.status : "補登");
+                            reason("");
+                          }}
+                        >
+                          登記 / 修正
+                        </button>
+                      ) : (
+                        renderMarkForm(num)
+                      )}
+                    </div>
+                  );
+                })}
+                {primaryList.length === 0 && extraMarks.length === 0 && (
+                  <p>尚無學生簽到紀錄。</p>
+                )}
+              </section>
+              {extraMarks.length > 0 && (
+                <section className="unlisted-box">
+                  <h2>
+                    {mode === "detail" && officialRoster.length > 0
+                      ? `名單外紀錄（${extraMarks.length} 人）`
+                      : `暫時簽到 / 名單外（${extraMarks.length} 人）`}
+                  </h2>
+                  <p>
+                    {officialRoster.length > 0
+                      ? "以下簽到不在目前正式名單內（可能為退選、旁聽或打錯學號）。若為打錯學號，可直接改掛至正確學號。"
+                      : "此課程尚未匯入正式名單，以下紀錄將在匯入正式名單後以學號自動核對。"}
+                  </p>
+                  {extraMarks.map((m) => {
+                    const pairName = list.find(([n]) => n === m.num)?.[1];
+                    const showName = m.name || pairName || "(未填姓名)";
+                    const wasInRound = listIds.has(m.num);
+                    const isOfficial = officialIds.has(m.num);
+                    return (
+                      <div key={m.num} className="row">
+                        <div>
+                          <div className="badge-row">
+                            <strong>
+                              {showName}　{m.num}
+                            </strong>
+                            <small
+                              className={
+                                wasInRound ? "tag-muted" : "tag-warn"
+                              }
+                            >
+                              {wasInRound ? "曾在初選名單" : "名單外簽到"}
+                            </small>
+                          </div>
+                          <p>
+                            {m.status} · {date(m.time)} {m.note}
+                          </p>
+                        </div>
+                        {edit === m.num ? (
+                          renderMarkForm(m.num, m.status)
+                        ) : relink === m.num ? (
+                          <form
+                            className="relink-form"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!targetNum) return;
+                              run(async () => {
+                                const v = await api("reassign", {
+                                  scope: "round",
+                                  id: sid,
+                                  fromNum: m.num,
+                                  toNum: targetNum,
+                                  note: relinkNote || undefined,
+                                });
+                                if (mode === "live")
+                                  update({
+                                    ...live,
+                                    marks: v.marks.filter(
+                                      (x: Mark) => x.sid === sid,
+                                    ),
+                                  });
+                                load(v, mode);
+                              });
+                            }}
+                          >
+                            <select
+                              required
+                              aria-label="選擇正式學號"
+                              value={targetNum}
+                              onChange={(e) => setTargetNum(e.target.value)}
+                            >
+                              <option value="">
+                                請選擇要改掛的正式學號
+                              </option>
+                              {officialRoster.map(([rn, ra]) => (
+                                <option key={rn} value={rn}>
+                                  {rn}　{ra}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              placeholder="備註（選填，預設記錄原學號）"
+                              maxLength={40}
+                              value={relinkNote}
+                              onChange={(e) => setRelinkNote(e.target.value)}
+                            />
+                            <div className="row-actions">
+                              <button
+                                className="primary"
+                                disabled={busy || !targetNum}
+                              >
+                                <Check />
+                                確認改掛
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRelink("")}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="row-actions">
+                            {canRelink && !isOfficial && (
+                              <button
+                                onClick={() => {
+                                  select("");
+                                  setRelink(m.num);
+                                  setTargetNum("");
+                                  setRelinkNote("");
+                                }}
+                              >
+                                <ArrowRightLeft />
+                                改掛學號
+                              </button>
+                            )}
+                            <button
+                              onClick={() => {
+                                setRelink("");
+                                select(m.num);
+                                change(m.status);
+                                reason("");
+                              }}
+                            >
+                              登記 / 修正
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+            </>
+          );
+        })()}
         {mode === "backup" && (
           <section>
             <h1>資料備份</h1>

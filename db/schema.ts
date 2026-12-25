@@ -21,6 +21,7 @@ export const rounds = sqliteTable("rounds", {
   end: integer().notNull(),
   secret: text().notNull(),
   lateAt: integer("late_at"),
+  allowOpen: integer("allow_open").notNull().default(0),
 });
 export const marks = sqliteTable(
   "marks",
@@ -30,6 +31,7 @@ export const marks = sqliteTable(
     status: text().notNull(),
     time: integer().notNull(),
     note: text().notNull(),
+    name: text("name"),
   },
   (t) => [primaryKey({ columns: [t.sid, t.num] })],
 );

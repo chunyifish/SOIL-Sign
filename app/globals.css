@@ -413,6 +413,110 @@ th {
   background: #eef0ee;
   color: #424944;
 }
+[data-state="—"] {
+  background: transparent;
+  color: #7b8a83;
+  font-weight: 400;
+}
+[data-state="—"]:hover {
+  background: #eef4f0;
+  color: #144735;
+}
+[data-mismatch="1"] {
+  box-shadow: inset 0 0 0 2px #d89b1c;
+}
+.check-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 18px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8fbf9;
+  cursor: pointer;
+}
+.check-card input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 3px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--green);
+}
+.check-card strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.check-card span {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.tag-warn {
+  background: #fff0cb;
+  color: #745007;
+}
+.tag-muted {
+  background: #eef0ee;
+  color: #424944;
+}
+.unlisted-box {
+  margin-top: 24px;
+  padding: 22px 26px;
+  border: 1px solid #e4d8b8;
+  border-radius: 14px;
+  background: #fffdf7;
+}
+.unlisted-box h2,
+.unlisted-box h3 {
+  margin: 0;
+  font-size: 19px;
+}
+.unlisted-box > p {
+  margin: 8px 0 12px;
+  font-size: 14px;
+}
+.row-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.relink-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(400px, 100%);
+  padding: 12px;
+  border: 1px solid #e4d8b8;
+  border-radius: 10px;
+  background: #fff;
+}
+.relink-form select,
+.relink-form input {
+  margin: 0;
+}
+.relink-form select {
+  white-space: nowrap;
+}
+.badge-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.receipt-box {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #f5f9f7;
+  border: 1px solid var(--line);
+  margin: 12px 0;
+}
+.receipt-box p {
+  margin: 4px 0;
+  color: #15382f;
+}
 [role="alert"] {
   background: #fff0e9;
   color: #962d12;
@@ -470,6 +574,11 @@ th {
   padding: 0;
   background: none;
   color: var(--muted);
+}
+.readout small.tag-warn {
+  padding: 4px 10px;
+  background: #fff0cb;
+  color: #745007;
 }
 .readout b {
   font:
