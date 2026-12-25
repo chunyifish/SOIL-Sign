@@ -555,6 +555,28 @@ th {
   flex-wrap: wrap;
   margin: 8px 0 12px;
 }
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f5f9f7;
+  padding: 3px;
+  gap: 2px;
+}
+.seg button {
+  min-height: 34px;
+  padding: 5px 12px;
+  font-size: 13px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+.seg button.active {
+  background: #fff;
+  color: var(--green);
+  box-shadow: 0 1px 2px #1c433214;
+}
 [role="alert"] {
   background: #fff0e9;
   color: #962d12;

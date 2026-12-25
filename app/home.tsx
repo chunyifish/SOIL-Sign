@@ -77,6 +77,13 @@ const nextMinute = (value: string) => {
   const [h, m] = value.split(":").map(Number);
   return `${String((h + Math.floor((m + 1) / 60)) % 24).padStart(2, "0")}:${String((m + 1) % 60).padStart(2, "0")}`;
 };
+const statusRank: Record<string, number> = {
+  出席: 5,
+  補登: 4,
+  遲到: 3,
+  請假: 2,
+  缺席: 1,
+};
 const present = (m?: Mark) =>
   !!m && ["出席", "遲到", "補登"].includes(m.status);
 async function api(op: string, p = {}) {
@@ -140,7 +147,8 @@ export default function Home() {
     [reopenAllowOpen, setReopenAllowOpen] = useState(false);
   const [page, setPage] = useState(0),
     [paste, setPaste] = useState(false),
-    [matrix, showMatrix] = useState(false);
+    [matrix, showMatrix] = useState(false),
+    [groupByDay, setGroupByDay] = useState(true);
   const c = d.courses.find((x) => x.id === cid),
     sessions = d.rounds.filter((x) => x.course === cid),
     s = sessions.find((x) => x.id === sid);
@@ -585,15 +593,72 @@ export default function Home() {
       }
     }
     const mismatchMap = new Map<string, string>();
+    const colTargets = new Map<string, Round>();
+    const cols: {
+      key: string;
+      label: string;
+      rounds: Round[];
+      anyOpen: boolean;
+    }[] = [];
+    if (groupByDay) {
+      const byDay = new Map<string, Round[]>();
+      for (const r of sessions) {
+        const key = ymd(r.start);
+        const list = byDay.get(key);
+        if (list) list.push(r);
+        else byDay.set(key, [r]);
+      }
+      for (const [key, rs] of byDay) {
+        cols.push({
+          key,
+          label: key.replace(/-/g, "/"),
+          rounds: rs,
+          anyOpen: rs.some((r) => Number(r.allow_open) === 1),
+        });
+      }
+    } else {
+      for (const r of sessions) {
+        cols.push({
+          key: r.id,
+          label: date(r.start),
+          rounds: [r],
+          anyOpen: Number(r.allow_open) === 1,
+        });
+      }
+    }
     const matrixRows = Array.from(baseStudents, ([n, a]) => {
-      const states = sessions.map((r) => {
-        const m = courseMarks.find((x) => x.sid === r.id && x.num === n);
-        if (m) {
-          if (m.name && normName(m.name) !== normName(a))
-            mismatchMap.set(`${r.id}:${n}`, m.name);
-          return m.status;
+      const states = cols.map((col) => {
+        const matched = courseMarks.filter(
+          (x) => x.num === n && col.rounds.some((r) => r.id === x.sid),
+        );
+        if (matched.length) {
+          let best = matched[0];
+          for (const m of matched.slice(1)) {
+            const rNew = statusRank[m.status] ?? 0;
+            const rOld = statusRank[best.status] ?? 0;
+            if (rNew > rOld || (rNew === rOld && m.time < best.time)) {
+              best = m;
+            }
+          }
+          const target =
+            col.rounds.find((r) => r.id === best.sid) || col.rounds[0];
+          colTargets.set(`${col.key}:${n}`, target);
+          const mismatched = matched.find(
+            (m) => m.name && normName(m.name) !== normName(a),
+          );
+          if (mismatched?.name)
+            mismatchMap.set(`${col.key}:${n}`, mismatched.name);
+          return best.status;
         }
-        return roundRosterSets.get(r.id)!.has(n) ? "未報到" : "—";
+        const inRound = col.rounds.find((r) =>
+          roundRosterSets.get(r.id)!.has(n),
+        );
+        if (inRound) {
+          colTargets.set(`${col.key}:${n}`, inRound);
+          return "未報到";
+        }
+        colTargets.set(`${col.key}:${n}`, col.rounds[0]);
+        return "—";
       });
       const total = states.filter((x) => x !== "—").length;
       return [
@@ -652,9 +717,11 @@ export default function Home() {
       details,
       unlistedDetails,
       mismatchMap,
+      cols,
+      colTargets,
       unlisted: Array.from(unlistedMap.values()),
       matrix: [
-        ["學號", "姓名", "出席率", ...sessions.map((r) => date(r.start))],
+        ["學號", "姓名", "出席率", ...cols.map((col) => col.label)],
         ...matrixRows,
       ],
     };
@@ -733,7 +800,8 @@ export default function Home() {
               {d.courses.map((x, idx) => {
                 const rs = d.rounds.filter((r) => r.course === x.id),
                   active = rs.find((r) => r.end > d.now),
-                  n = JSON.parse(x.roster).length;
+                  n = JSON.parse(x.roster).length,
+                  dayCount = new Set(rs.map((r) => ymd(r.start))).size;
                 return (
                   <section key={x.id}>
                     <img
@@ -744,7 +812,10 @@ export default function Home() {
                     <h2>{x.name}</h2>
                     <p>
                       <Users /> {n} 人　｜　
-                      <CalendarCheck /> 已點名 {rs.length} 次
+                      <CalendarCheck />{" "}
+                      {rs.length > dayCount
+                        ? `已上課 ${dayCount} 天（${rs.length} 次點名）`
+                        : `已點名 ${rs.length} 次`}
                     </p>
                     <div className="line">
                       <button
@@ -1134,7 +1205,25 @@ export default function Home() {
                           ),
                         )}
                       </div>
-                      點選狀態（含「—」）可補登或修正
+                      <div className="row-actions" style={{ alignItems: "center" }}>
+                        <div className="seg" role="group" aria-label="欄位顯示方式">
+                          <button
+                            type="button"
+                            className={groupByDay ? "active" : ""}
+                            onClick={() => setGroupByDay(true)}
+                          >
+                            依日期合併
+                          </button>
+                          <button
+                            type="button"
+                            className={!groupByDay ? "active" : ""}
+                            onClick={() => setGroupByDay(false)}
+                          >
+                            逐場顯示
+                          </button>
+                        </div>
+                        <span>點選狀態（含「—」）可補登或修正</span>
+                      </div>
                     </div>
                     <div className="scroll">
                       <table>
@@ -1142,13 +1231,29 @@ export default function Home() {
                           <tr>
                             <th>學號</th>
                             <th>姓名</th>
-                            {sessions.map((r) => (
-                              <th key={r.id}>
-                                {date(r.start)}
-                                {Number(r.allow_open) === 1 && (
+                            {rep?.cols.map((col) => (
+                              <th
+                                key={col.key}
+                                title={
+                                  col.rounds.length > 1
+                                    ? `本日共 ${col.rounds.length} 次點名：${col.rounds.map((r) => hhmm(r.start)).join("、")}`
+                                    : undefined
+                                }
+                              >
+                                {col.label}
+                                {(col.anyOpen || col.rounds.length > 1) && (
                                   <>
                                     <br />
-                                    <small className="tag-warn">開放</small>
+                                    <span className="badge-row" style={{ justifyContent: "center", margin: "4px 0 0" }}>
+                                      {col.rounds.length > 1 && (
+                                        <small className="tag-muted">
+                                          {col.rounds.length} 次
+                                        </small>
+                                      )}
+                                      {col.anyOpen && (
+                                        <small className="tag-warn">開放</small>
+                                      )}
+                                    </span>
                                   </>
                                 )}
                               </th>
@@ -1162,11 +1267,15 @@ export default function Home() {
                               <td>{num}</td>
                               <td>{n}</td>
                               {states.map((v, i) => {
+                                const col = rep!.cols[i];
                                 const mismatch = rep?.mismatchMap.get(
-                                  `${sessions[i].id}:${num}`,
+                                  `${col.key}:${num}`,
                                 );
+                                const targetRound =
+                                  rep?.colTargets.get(`${col.key}:${num}`) ||
+                                  col.rounds[0];
                                 return (
-                                  <td key={i}>
+                                  <td key={col.key}>
                                     <button
                                       data-state={v}
                                       data-mismatch={mismatch ? "1" : undefined}
@@ -1174,18 +1283,16 @@ export default function Home() {
                                         mismatch
                                           ? `自填姓名：${mismatch}（與正式名單不同）`
                                           : v === "—"
-                                            ? "未列入該場名單，預設排除計算（點選可補登）"
-                                            : undefined
+                                            ? "未列入該日名單，預設排除計算（點選可補登）"
+                                            : col.rounds.length > 1
+                                              ? `本日共 ${col.rounds.length} 次點名（已取最優狀態），點選查看 ${hhmm(targetRound.start)}`
+                                              : undefined
                                       }
                                       aria-label={
-                                        n +
-                                        " " +
-                                        date(sessions[i].start) +
-                                        " " +
-                                        v
+                                        n + " " + col.label + " " + v
                                       }
                                       onClick={() => {
-                                        open(sessions[i], "detail");
+                                        open(targetRound, "detail");
                                         select(num);
                                         change(
                                           v === "未報到" || v === "—"
@@ -1223,7 +1330,10 @@ export default function Home() {
                       </table>
                     </div>
                     <p>
-                      出席、補登及遲到計為到課。請假計入總次數，未列入該場名單且無簽到紀錄者以「—」預設排除計算。
+                      {groupByDay
+                        ? "目前為「依日期合併」：同一天多次點名會合併成一堂課計算（取最優狀態：出席 > 補登 > 遲到 > 請假 > 缺席）。"
+                        : "目前為「逐場顯示」：每次開放點名皆獨立計算。"}
+                      出席、補登及遲到計為到課；請假計入總次數；未列入名單且無簽到紀錄者以「—」預設排除計算。
                       {!!rep?.mismatchMap.size && (
                         <>
                           {" "}
